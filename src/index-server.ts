@@ -7,6 +7,7 @@ import { getRetentionConfig } from './config';
 import { Scheduler } from './scheduler';
 import { Library } from './library';
 import { ensureEngineDirsOnPath } from './helpers';
+import { SubtitleSearchService } from './subtitleSearch';
 
 // Keep recent log lines for the Diagnostics page.
 captureConsole();
@@ -40,7 +41,12 @@ async function main() {
   scheduler.apply();
 
   const library = new Library(stateManager);
-  const server = new SubsyncarrPlusServer(coordinator, stateManager, scheduler, library, dbPath);
+  // Finding subtitles: manual searches from the Subtitles page and the automatic search (if turned on)
+  const subtitleSearch = new SubtitleSearchService(stateManager, library);
+  subtitleSearch.attach(coordinator);
+  engine.subtitleSearch = subtitleSearch;
+  subtitleSearch.start();
+  const server = new SubsyncarrPlusServer(coordinator, stateManager, scheduler, library, dbPath, subtitleSearch);
 
   // Start HTTP server
   server.start(port, host);
@@ -104,6 +110,7 @@ async function main() {
   // Graceful shutdown
   process.on('SIGTERM', () => {
     console.log(`[${new Date().toISOString()}] SIGTERM received, shutting down gracefully...`);
+    subtitleSearch.stop();
     server.close();
     stateManager.close();
     process.exit(0);

@@ -6,6 +6,7 @@ It was built for Polish subtitles, where the subtitle text has to stay (English 
 
 - Same container layout as Subsyncarr Plus: same env vars, port `3000`, `/app/data` volume and database. Switching is a change of image name.
 - ffsubsync, autosubsync and alass still run as before; claudesynchro writes its own `*.claudesynchro.srt` next to them.
+- It can also [find missing subtitles](#finding-subtitles) (napisy24 by title, napiprojekt, OpenSubtitles.com) and keep only the ones that match the video by content: a fallback for Bazarr, or its replacement.
 
 ## What claudesynchro does differently
 
@@ -48,6 +49,60 @@ Real audio ([Tears of Steel](https://mango.blender.org), CC-BY, with its Polish 
 Tears of Steel is short and music-heavy, which is hard for audio-pattern engines; on dialogue-heavy films without cuts alass usually does well. Where claudesynchro gains most is cuts, extended editions and ad breaks, and knowing when it got it right.
 
 **Cost** (measured with 4 threads): peak memory is ~0.8 GB with an embedded/external English track and ~0.9 GB when Whisper runs, so a 2 GB container limit leaves room for the Node service. With an English track a film takes seconds. Without one, the audio is transcribed once (cached): a 12-minute film took 5 s on an Apple M5; on a 4-core NAS Celeron my estimate (not yet measured) is 10–30 minutes per 2-hour film with the `base` model.
+
+## Finding subtitles
+
+The **Subtitles** page lists every video in the scan paths that has no subtitles in your language (the first of `CLAUDESYNCHRO_LANGUAGES`, `pl` by default), grouped by show and season. From there you can:
+
+- **🔍 search by title** and pick a result by hand: it is saved as `Video.pl.srt` (UTF-8 SRT) and synced;
+- **✨ find the best match by content**, for one video, a whole season (folder ✨) or a selection: up to 5 candidates are downloaded, best-ranked first, each one is aligned against the video like claudesynchro does, and the one with the highest confidence (at least 60 %) is kept. Subtitles for another episode, another cut or in another language score low and are rejected; candidates that did not match are remembered and not downloaded again;
+- **✏ set the search title** for a show or film when the subtitle site knows it under another name (it is used for every episode in that folder), with the year or IMDb id if needed.
+
+Why Bazarr misses subtitles that the sites have: its napisy24 provider asks only by **file hash**, so it finds subtitles only if somebody uploaded them for exactly your file. napisy24's own search works by title (and season/episode), which is what this uses. Because every candidate is checked against the video and synced, the release name no longer has to match.
+
+| Site              | How                                          | Needs                                                                                       |
+| ----------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| napisy24.pl       | title (series: title + season + episode)     | a free account to download (searching works without)                                        |
+| napiprojekt.pl    | file hash only: subtitles made for your file | nothing. Its title search sits behind a Cloudflare browser check                            |
+| OpenSubtitles.com | IMDb id or title, plus the file hash         | an API key (free, from your profile → API consumers); an account for more downloads per day |
+
+Logins and API keys are entered in **Settings → Subtitle search** (stored in the database, never shown again or written to the logs), or set as environment variables.
+
+### Automatic search (running next to Bazarr, or instead of it)
+
+Off by default. When turned on (Settings), every few hours the newest videos without subtitles are searched (through the same queue as sync runs, so it never runs at the same time as one):
+
+- a video is searched only after it has been without subtitles for the **waiting time** (24 h by default) — while Bazarr also runs, it gets the first go; set 0 once Bazarr is switched off;
+- videos with subtitles in that language inside the file (embedded track) are skipped;
+- what is not found is tried again: every run for 3 days, then daily for 2 weeks, weekly for 3 months, then monthly;
+- if you delete subtitles it downloaded, the video is searched again without that candidate.
+
+Found subtitles are saved as `Video.pl.srt` (what Bazarr would write, so Bazarr sees them on its next disk scan and stops searching) and synced; `Video.pl.claudesynchro.srt` is written by the same step, the other engines follow.
+
+| Variable                         | Default                              | Description                                                    |
+| -------------------------------- | ------------------------------------ | -------------------------------------------------------------- |
+| `NAPISY24_USERNAME`              | _(none)_                             | napisy24 login (or set it in Settings)                         |
+| `NAPISY24_PASSWORD`              | _(none)_                             |                                                                |
+| `OPENSUBTITLES_API_KEY`          | _(none)_                             | OpenSubtitles.com API key                                      |
+| `OPENSUBTITLES_USERNAME`         | _(none)_                             | Optional OpenSubtitles.com account (more downloads per day)    |
+| `OPENSUBTITLES_PASSWORD`         | _(none)_                             |                                                                |
+| `SUBTITLE_PROVIDERS`             | `napisy24,napiprojekt,opensubtitles` | Sites to use                                                   |
+| `SUBTITLE_SEARCH_AUTO`           | `false`                              | Search for missing subtitles automatically                     |
+| `SUBTITLE_SEARCH_INTERVAL_HOURS` | `6`                                  | How often the automatic search runs                            |
+| `SUBTITLE_SEARCH_DELAY_HOURS`    | `24`                                 | Wait after a video appears before searching (0 without Bazarr) |
+| `SUBTITLE_SEARCH_MAX_PER_RUN`    | `10`                                 | Videos per automatic run (newest first)                        |
+| `SUBTITLE_SEARCH_CANDIDATES`     | `5`                                  | Candidates downloaded and checked per video                    |
+| `SUBTITLE_SEARCH_MIN_CONFIDENCE` | `60`                                 | Minimum match (percent) to keep subtitles                      |
+
+Values set in Settings override these. Checking candidates costs about as much as a claudesynchro sync: seconds with an English track in the file; without one the audio is transcribed once (cached), so the first video of a season without English subtitles takes a while on a NAS CPU.
+
+Command line (inside the container):
+
+```bash
+claudesynchro subs search --title "Breaking Bad" --season 1 --episode 2 [--video file.mkv]
+claudesynchro subs find --video "Show - S01E02.mkv" --output "Show - S01E02.pl.srt" --title "Show" --season 1 --episode 2
+claudesynchro subs check --provider napisy24
+```
 
 ## Switching from Subsyncarr Plus (Portainer / QNAP)
 
@@ -221,6 +276,8 @@ Subsyncarr Plus includes a comprehensive web-based monitoring interface accessib
   - **Al** = alass result
 - Duration tracking for each run
 - View detailed logs for any past run with copy-to-clipboard functionality
+
+**Subtitles page:** videos without subtitles, search by title, download or pick the best match by content, automatic search status ([details](#finding-subtitles)).
 
 **Configuration Dashboard:**
 

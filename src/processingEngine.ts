@@ -11,16 +11,22 @@ import { generateAlassSubtitles } from './generateAlassSubtitles';
 import { generateClaudesynchroSubtitles } from './generateClaudesynchroSubtitles';
 import { EngineOptions, ProcessingResult } from './helpers';
 import { StateManager } from './stateManager';
+import type { SubtitleSearchItem, SubtitleSearchService } from './subtitleSearch';
 
-/** What to process: the whole library, specific folders, or files picked in the Library page. */
+/** What to process: the whole library, specific folders, files picked in the Library page, or videos to find subtitles for. */
 export interface RunRequest {
   source: RunSource;
   paths?: string[];
   files?: string[];
+  /** Find subtitles for these videos first, then run the engines on what was found. */
+  videos?: SubtitleSearchItem[];
   engines?: string[];
   /** Re-create outputs that already exist. */
   force?: boolean;
 }
+
+/** Name of the subtitle search step in run results (shown like an engine). */
+export const SEARCH_STEP = 'search';
 
 const ENGINES: Record<
   string,
@@ -41,6 +47,7 @@ export class ProcessingEngine extends EventEmitter {
   private logBuffer: string[] = [];
   private maxLogBufferSize: number;
   public stateManager?: StateManager;
+  public subtitleSearch?: SubtitleSearchService;
 
   constructor() {
     super();
@@ -70,6 +77,10 @@ export class ProcessingEngine extends EventEmitter {
 
   async processRun(request: RunRequest, engines: string[]): Promise<void> {
     this.unavailable.clear();
+    if (request.videos) {
+      await this.processSearchRun(request, request.videos, engines);
+      return;
+    }
     let srtFiles: string[];
     if (request.files) {
       srtFiles = request.files.filter((file) => existsSync(file));
@@ -114,7 +125,8 @@ export class ProcessingEngine extends EventEmitter {
     };
   }
 
-  private async processFile(srtPath: string, request: RunRequest, engines: string[]): Promise<void> {
+  /** `found` = the subtitles were just found by a search run (which also synced them with claudesynchro). */
+  private async processFile(srtPath: string, request: RunRequest, engines: string[], found = false): Promise<void> {
     const fileName = srtPath.split('/').pop();
     this.log(`[${new Date().toISOString()}] Processing: ${fileName}`);
 
@@ -261,7 +273,7 @@ export class ProcessingEngine extends EventEmitter {
       this.running.delete(srtPath);
     }
 
-    if (anyEngineSucceeded) {
+    if (anyEngineSucceeded || found) {
       this.log(`[${new Date().toISOString()}] ✓ Completed successfully for: ${fileName}`);
       this.emit('file:completed', { srtPath });
     } else if (allEnginesSkipped) {
@@ -271,6 +283,67 @@ export class ProcessingEngine extends EventEmitter {
       this.log(`[${new Date().toISOString()}] ✗ All engines failed for: ${fileName}`);
       this.emit('file:failed', { srtPath });
     }
+  }
+
+  /** Subtitle search run: find subtitles for each video (one at a time), then sync what was found. */
+  private async processSearchRun(request: RunRequest, items: SubtitleSearchItem[], engines: string[]): Promise<void> {
+    this.log(`[${new Date().toISOString()}] Finding subtitles for ${items.length} video(s)`);
+    this.emit(
+      'run:files_found',
+      items.map((item) => item.target),
+    );
+    this.log(`[${new Date().toISOString()}] Engines for found subtitles: ${engines.join(', ')}`);
+    for (const item of items) {
+      const srtPath = item.target;
+      const fileName = item.video.split('/').pop();
+      if (this.cancelledFiles.has(srtPath)) {
+        this.log(`[${new Date().toISOString()}] Skipped (cancelled): ${fileName}`);
+        this.emit('file:skipped', { srtPath, reason: 'cancelled' });
+        continue;
+      }
+      if (!this.subtitleSearch) {
+        this.emit('file:failed', { srtPath });
+        continue;
+      }
+      this.log(
+        `[${new Date().toISOString()}] Searching subtitles: ${fileName} (${item.query.title ?? '?'}${item.query.season !== null && item.query.episode !== null ? ` S${String(item.query.season).padStart(2, '0')}E${String(item.query.episode).padStart(2, '0')}` : ''})`,
+      );
+      this.emit('file:started', { srtPath, videoPath: item.video });
+      this.emit('file:engine_started', { srtPath, engine: SEARCH_STEP });
+      const controller = new AbortController();
+      this.running.set(srtPath, controller);
+      const startTime = Date.now();
+      let result: ProcessingResult;
+      try {
+        result = await this.subtitleSearch.findForRun(item, {
+          timeoutMs: this.stateManager?.settings.engineTimeoutMs('claudesynchro') ?? 3600000,
+          signal: controller.signal,
+          onLog: (line) => this.log(`[${new Date().toISOString()}]   search ${line}`),
+        });
+      } catch (error) {
+        result = { success: false, message: error instanceof Error ? error.message : String(error) };
+      } finally {
+        this.running.delete(srtPath);
+      }
+      const duration = Date.now() - startTime;
+      const status = result.cancelled ? '⊘' : result.skipped ? '–' : result.success ? '✓' : '✗';
+      this.log(`[${new Date().toISOString()}] ${status} search (${(duration / 1000).toFixed(1)}s): ${result.message}`);
+      this.emit('file:engine_completed', { srtPath, engine: SEARCH_STEP, result: { ...result, duration } });
+      if (result.cancelled) {
+        this.emit('file:skipped', { srtPath, reason: 'cancelled' });
+        continue;
+      }
+      if (!result.success) {
+        this.emit('file:failed', { srtPath });
+        continue;
+      }
+      if (result.skipped || !existsSync(srtPath)) {
+        this.emit('file:skipped', { srtPath, reason: 'no_subtitles' });
+        continue;
+      }
+      await this.processFile(srtPath, request, engines, true);
+    }
+    this.log(`[${new Date().toISOString()}] All videos processed`);
   }
 
   /** Skips a file; if an engine is working on it right now, that process is stopped. */

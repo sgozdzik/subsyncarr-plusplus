@@ -9,16 +9,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import numpy as np
+
 from . import __version__
-from .align import AlignmentError, align
+from .align import Alignment, AlignmentError, align
 from .config import Settings
-from .embeddings import make_embedder
+from .embeddings import Embedder, make_embedder
 from .gapfill import fill_cues
 from .language import detect_language, lang_from_filename
-from .media import pick_audio_stream, probe
-from .references import NoReferenceError, choose_reference
+from .media import MediaInfo, pick_audio_stream, probe
+from .references import NoReferenceError, Reference, choose_reference
 from .transcribe import speech_intervals
-from .subtitles import clean_text, format_srt_time, read_subtitles, write_srt
+from .subtitles import Cue, SubtitleFile, clean_text, format_srt_time, read_subtitles, write_srt
 
 Log = Callable[[str], None]
 
@@ -52,30 +54,29 @@ def _speed_label(speed: float) -> str:
     return f"speed ×{speed:.4f}"
 
 
-def run(
+@dataclass
+class Prepared:
+    """The reference side of an alignment, computed once and reusable for several subtitle files."""
+
+    info: MediaInfo
+    reference: Reference
+    r_text: list[str]
+    er: np.ndarray
+    speech: list[tuple[float, float]] | None
+    embedder: Embedder
+
+
+def prepare(
+    info: MediaInfo,
     video: Path,
     subtitle: Path,
-    output: Path | None,
+    target_cues: list[Cue],
+    target_lang: str | None,
     settings: Settings,
     log: Log,
     reference_file: Path | None = None,
-    check_language: bool = True,
-) -> Outcome:
-    started = time.time()
-    info = probe(video)
-    sub = read_subtitles(subtitle, fps=info.fps)
-    t_text = [clean_text(c.text) for c in sub.cues]
-    target_lang = lang_from_filename(subtitle, video.stem) or detect_language(t_text)
-    log(
-        f"Subtitles: {subtitle.name} ({sub.format}, {sub.encoding}, {len(sub.cues)} lines, "
-        f"language {target_lang or 'unknown'})"
-    )
-    if check_language and settings.languages and target_lang not in settings.languages:
-        return Outcome("skipped", f"Not a target language ({target_lang or 'unknown'}; syncing {','.join(settings.languages)})")
-    if len(sub.cues) < 10:
-        return Outcome("skipped", f"Only {len(sub.cues)} subtitle lines")
-
-    output = output or default_output_path(subtitle, video, target_lang)
+) -> Prepared:
+    """Picks and embeds the reference. Raises NoReferenceError when there is none."""
     last_pct = [-1]
 
     def progress(fraction: float) -> None:
@@ -84,15 +85,10 @@ def run(
             last_pct[0] = pct
             log(f"Transcribing: {pct}%")
 
-    try:
-        reference = choose_reference(info, video, subtitle, sub.cues, target_lang, settings, log, progress, reference_file)
-    except NoReferenceError as err:
-        return Outcome("skipped", str(err))
-
+    reference = choose_reference(info, video, subtitle, target_cues, target_lang, settings, log, progress, reference_file)
     r_text = [clean_text(c.text) for c in reference.cues]
     embedder = make_embedder(settings, log)
-    log(f"Embedding {len(t_text)} + {len(r_text)} lines")
-    et = embedder.embed(t_text)
+    log(f"Embedding {len(r_text)} reference lines")
     er = embedder.embed(r_text)
 
     # Speech activity helps where the reference is sparse (transcripts). It is cached by the
@@ -102,18 +98,38 @@ def run(
         stream = pick_audio_stream(info, settings.reference_languages)
         if stream is not None and (reference.is_transcript or settings.verify_external):
             speech = speech_intervals(info, stream, settings, log)
+    return Prepared(info, reference, r_text, er, speech, embedder)
 
-    try:
-        alignment = align(
-            sub.cues, reference.cues, t_text, r_text, et, er,
-            duration=info.duration or None,
-            is_transcript=reference.is_transcript,
-            fill_min_seconds=settings.gap_fill_min_seconds,
-            speech=speech,
-        )
-    except AlignmentError as err:
-        return Outcome("low_confidence", str(err), confidence=0.0)
 
+def align_to(prep: Prepared, cues: list[Cue], settings: Settings, log: Log) -> Alignment:
+    """Aligns one subtitle file to a prepared reference. Raises AlignmentError."""
+    t_text = [clean_text(c.text) for c in cues]
+    log(f"Embedding {len(t_text)} subtitle lines")
+    et = prep.embedder.embed(t_text)
+    return align(
+        cues, prep.reference.cues, t_text, prep.r_text, et, prep.er,
+        duration=prep.info.duration or None,
+        is_transcript=prep.reference.is_transcript,
+        fill_min_seconds=settings.gap_fill_min_seconds,
+        speech=prep.speech,
+    )
+
+
+def finish(
+    prep: Prepared,
+    sub: SubtitleFile,
+    subtitle: Path,
+    output: Path,
+    target_lang: str | None,
+    alignment: Alignment,
+    settings: Settings,
+    log: Log,
+    started: float,
+    extra: dict | None = None,
+) -> Outcome:
+    """Gap fill, report and (above the minimum confidence) the synchronised file."""
+    video = Path(prep.info.path)
+    reference = prep.reference
     fills = fill_cues(alignment, reference, target_lang, settings, log)
     final = sorted(alignment.cues + fills, key=lambda c: (c.start, c.end))
 
@@ -131,7 +147,7 @@ def run(
             "language": reference.language,
             "lines": len(reference.cues),
         },
-        "embeddings": embedder.name,
+        "embeddings": prep.embedder.name,
         "speed": alignment.speed,
         "segments": [
             {
@@ -167,17 +183,10 @@ def run(
         "stats": alignment.stats,
         "confidence": round(alignment.confidence, 3),
     }
+    if extra:
+        report.update(extra)
 
-    parts = [f"confidence {alignment.confidence:.0%}", f"ref: {reference.label}"]
-    if label := _speed_label(alignment.speed):
-        parts.append(label)
-    if alignment.cuts:
-        parts.append(f"{len(alignment.cuts)} cut(s)")
-    if dropped:
-        parts.append(f"{len(dropped)} line(s) dropped")
-    if fills:
-        parts.append(f"{len(fills)} line(s) filled")
-    summary = " · ".join(parts)
+    summary = summarize(alignment, reference, len(fills))
 
     if alignment.confidence < settings.min_confidence:
         report["status"] = "low_confidence"
@@ -198,3 +207,53 @@ def run(
     except OSError:
         pass
     return Outcome(status, message, out_path, alignment.confidence, report)
+
+
+def summarize(alignment: Alignment, reference: Reference, filled: int = 0) -> str:
+    dropped = sum(1 for k in alignment.assignment if k is None)
+    parts = [f"confidence {alignment.confidence:.0%}", f"ref: {reference.label}"]
+    if label := _speed_label(alignment.speed):
+        parts.append(label)
+    if alignment.cuts:
+        parts.append(f"{len(alignment.cuts)} cut(s)")
+    if dropped:
+        parts.append(f"{dropped} line(s) dropped")
+    if filled:
+        parts.append(f"{filled} line(s) filled")
+    return " · ".join(parts)
+
+
+def run(
+    video: Path,
+    subtitle: Path,
+    output: Path | None,
+    settings: Settings,
+    log: Log,
+    reference_file: Path | None = None,
+    check_language: bool = True,
+) -> Outcome:
+    started = time.time()
+    info = probe(video)
+    sub = read_subtitles(subtitle, fps=info.fps)
+    t_text = [clean_text(c.text) for c in sub.cues]
+    target_lang = lang_from_filename(subtitle, video.stem) or detect_language(t_text)
+    log(
+        f"Subtitles: {subtitle.name} ({sub.format}, {sub.encoding}, {len(sub.cues)} lines, "
+        f"language {target_lang or 'unknown'})"
+    )
+    if check_language and settings.languages and target_lang not in settings.languages:
+        return Outcome("skipped", f"Not a target language ({target_lang or 'unknown'}; syncing {','.join(settings.languages)})")
+    if len(sub.cues) < 10:
+        return Outcome("skipped", f"Only {len(sub.cues)} subtitle lines")
+
+    output = output or default_output_path(subtitle, video, target_lang)
+    try:
+        prep = prepare(info, video, subtitle, sub.cues, target_lang, settings, log, reference_file)
+    except NoReferenceError as err:
+        return Outcome("skipped", str(err))
+
+    try:
+        alignment = align_to(prep, sub.cues, settings, log)
+    except AlignmentError as err:
+        return Outcome("low_confidence", str(err), confidence=0.0)
+    return finish(prep, sub, subtitle, output, target_lang, alignment, settings, log, started)

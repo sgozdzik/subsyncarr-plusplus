@@ -580,7 +580,7 @@ class SubsyncarrPlusClient {
         return `
         <tr>
           <td>${window.UI.formatDateTime(run.start_time)}</td>
-          <td><span class="status-badge ${run.status}">${run.status}</span>${run.source && run.source !== 'scheduled' ? ` <span class="run-source">${run.source === 'library' ? 'Library' : 'manual'}</span>` : ''}</td>
+          <td><span class="status-badge ${run.status}">${run.status}</span>${run.source && run.source !== 'scheduled' ? ` <span class="run-source">${window.UI.RUN_SOURCES[run.source] || 'manual'}</span>` : ''}</td>
           <td>${run.total_files}</td>
           <td>${completedCell}</td>
           <td>${skippedCell}</td>

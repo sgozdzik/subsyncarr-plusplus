@@ -15,8 +15,39 @@ export interface Run {
   source: RunSource;
 }
 
-/** What started a run: the schedule, a dashboard button, or files picked in the Library. */
-export type RunSource = 'scheduled' | 'manual' | 'manual-paths' | 'library';
+/** What started a run: the schedule, a dashboard button, files picked in the Library, or a subtitle search. */
+export type RunSource = 'scheduled' | 'manual' | 'manual-paths' | 'library' | 'subtitles' | 'subtitles-auto';
+
+/**
+ * Subtitle search state per video: 'found' (picked by content), 'downloaded' (picked by hand),
+ * 'not-found', 'embedded' (the video has subtitles in that language inside), 'error'.
+ */
+export type SubtitleSearchStatus = 'wanted' | 'found' | 'downloaded' | 'not-found' | 'embedded' | 'error';
+
+export interface SubtitleSearchState {
+  video_path: string;
+  status: SubtitleSearchStatus;
+  first_seen: number;
+  attempts: number;
+  last_search: number | null;
+  next_search: number | null;
+  last_message: string | null;
+  best_confidence: number | null;
+  subtitle_path: string | null;
+  provider: string | null;
+  candidate_key: string | null;
+  release_name: string | null;
+  ignored: number;
+  updated_at: number;
+}
+
+export interface SubtitleTitle {
+  title_key: string;
+  title: string | null;
+  year: number | null;
+  imdb_id: string | null;
+  updated_at: number;
+}
 
 /** Result details stored with the per-file, per-engine state (for the Library and Diagnostics pages). */
 export interface EngineRunDetails {
@@ -177,6 +208,124 @@ export class SubsyncarrPlusDatabase {
       );
       CREATE INDEX IF NOT EXISTS idx_file_results_path ON file_results(file_path);
     `);
+
+    // Migration (Subsyncarr++): finding subtitles (per-video state, rejected candidates, search titles)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS subtitle_search (
+        video_path TEXT PRIMARY KEY,
+        status TEXT NOT NULL,
+        first_seen INTEGER NOT NULL,
+        attempts INTEGER DEFAULT 0,
+        last_search INTEGER,
+        next_search INTEGER,
+        last_message TEXT,
+        best_confidence REAL,
+        subtitle_path TEXT,
+        provider TEXT,
+        candidate_key TEXT,
+        release_name TEXT,
+        ignored INTEGER DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS subtitle_rejected (
+        video_path TEXT NOT NULL,
+        candidate_key TEXT NOT NULL,
+        confidence REAL,
+        message TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (video_path, candidate_key)
+      );
+      CREATE TABLE IF NOT EXISTS subtitle_titles (
+        title_key TEXT PRIMARY KEY,
+        title TEXT,
+        year INTEGER,
+        imdb_id TEXT,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  // Subtitle search methods
+  getSubtitleSearchStates(): SubtitleSearchState[] {
+    return this.db.prepare('SELECT * FROM subtitle_search').all() as SubtitleSearchState[];
+  }
+
+  getSubtitleSearchState(videoPath: string): SubtitleSearchState | null {
+    return (
+      (this.db.prepare('SELECT * FROM subtitle_search WHERE video_path = ?').get(videoPath) as
+        | SubtitleSearchState
+        | undefined) ?? null
+    );
+  }
+
+  /** Remembers when a video without subtitles was first seen (the wait before searching starts there). */
+  ensureSubtitleSearchStates(videoPaths: string[], now: number = Date.now()): void {
+    const insert = this.db.prepare(
+      `INSERT OR IGNORE INTO subtitle_search (video_path, status, first_seen, updated_at) VALUES (?, 'wanted', ?, ?)`,
+    );
+    this.db.transaction(() => videoPaths.forEach((path) => insert.run(path, now, now)))();
+  }
+
+  updateSubtitleSearchState(videoPath: string, updates: Partial<Omit<SubtitleSearchState, 'video_path'>>): void {
+    this.ensureSubtitleSearchStates([videoPath]);
+    const values = { ...updates, updated_at: Date.now() };
+    const fields = Object.keys(values)
+      .map((k) => `${k} = ?`)
+      .join(', ');
+    this.db
+      .prepare(`UPDATE subtitle_search SET ${fields} WHERE video_path = ?`)
+      .run(...Object.values(values), videoPath);
+  }
+
+  deleteSubtitleSearchState(videoPath: string): void {
+    this.db.prepare('DELETE FROM subtitle_search WHERE video_path = ?').run(videoPath);
+  }
+
+  addRejectedCandidates(
+    videoPath: string,
+    rejected: Array<{ key: string; confidence: number | null; message: string }>,
+  ): void {
+    const insert = this.db.prepare(
+      `INSERT OR REPLACE INTO subtitle_rejected (video_path, candidate_key, confidence, message, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    const now = Date.now();
+    this.db.transaction(() =>
+      rejected.forEach((r) => insert.run(videoPath, r.key, r.confidence, r.message.slice(0, 500), now)),
+    )();
+  }
+
+  getRejectedCandidates(
+    videoPath: string,
+  ): Array<{ candidate_key: string; confidence: number | null; message: string | null }> {
+    return this.db
+      .prepare('SELECT candidate_key, confidence, message FROM subtitle_rejected WHERE video_path = ?')
+      .all(videoPath) as Array<{ candidate_key: string; confidence: number | null; message: string | null }>;
+  }
+
+  clearRejectedCandidates(videoPath: string): number {
+    return this.db.prepare('DELETE FROM subtitle_rejected WHERE video_path = ?').run(videoPath).changes;
+  }
+
+  getSubtitleTitles(): SubtitleTitle[] {
+    return this.db.prepare('SELECT * FROM subtitle_titles').all() as SubtitleTitle[];
+  }
+
+  setSubtitleTitle(
+    titleKey: string,
+    value: { title: string | null; year: number | null; imdbId: string | null } | null,
+  ): void {
+    if (value === null || (!value.title && !value.year && !value.imdbId)) {
+      this.db.prepare('DELETE FROM subtitle_titles WHERE title_key = ?').run(titleKey);
+      return;
+    }
+    this.db
+      .prepare(
+        `INSERT INTO subtitle_titles (title_key, title, year, imdb_id, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(title_key) DO UPDATE SET title = excluded.title, year = excluded.year,
+           imdb_id = excluded.imdb_id, updated_at = excluded.updated_at`,
+      )
+      .run(titleKey, value.title, value.year, value.imdbId, Date.now());
   }
 
   // Settings methods

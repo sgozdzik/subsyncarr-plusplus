@@ -1,4 +1,4 @@
-import { ProcessingEngine, RunRequest } from './processingEngine';
+import { ProcessingEngine, RunRequest, SEARCH_STEP } from './processingEngine';
 import { StateManager } from './stateManager';
 import { findMatchingVideoFile } from './findMatchingVideoFile';
 import { Run, RunSource } from './database';
@@ -25,6 +25,7 @@ export class ProcessingCoordinator {
   private processingPromise: Promise<void> | null = null;
   private currentEngines: string[] = getEnabledEngines();
   private currentSource: RunSource = 'scheduled';
+  private currentRequest: RunRequest | null = null;
   private currentRunId: string | null = null;
   private stopRequested: boolean = false;
   private queue: RunRequest[] = [];
@@ -47,7 +48,9 @@ export class ProcessingCoordinator {
     });
 
     this.engine.on('run:files_found', (files: string[]) => {
-      this.currentRunId = this.stateManager.startRun(files.length, this.currentEngines, this.currentSource);
+      // A subtitle search run has one more step per file (the search) before the engines.
+      const steps = this.currentRequest?.videos ? [SEARCH_STEP, ...this.currentEngines] : this.currentEngines;
+      this.currentRunId = this.stateManager.startRun(files.length, steps, this.currentSource);
 
       // Add all files to database as pending
       files.forEach((filePath) => {
@@ -139,6 +142,11 @@ export class ProcessingCoordinator {
     return [...this.queue];
   }
 
+  /** The request being processed (null when idle). */
+  getCurrentRequest(): RunRequest | null {
+    return this.processingPromise ? this.currentRequest : null;
+  }
+
   private startNextQueued(): void {
     const next = this.queue.shift();
     if (next) {
@@ -162,6 +170,7 @@ export class ProcessingCoordinator {
     this.stopRequested = false;
     this.currentEngines = resolveEngines(request.engines);
     this.currentSource = request.source;
+    this.currentRequest = request;
 
     const ac = new AbortController();
     // Use events.once for cleaner listener handling with AbortSignal support

@@ -4,7 +4,7 @@ import { basename, extname, join, resolve, sep } from 'path';
 import { getScanConfig } from './config';
 import { EngineFailureTracking } from './database';
 import { ALL_ENGINES, getEnabledEngines } from './engines';
-import { findMatchingVideoName } from './findMatchingVideoFile';
+import { VIDEO_EXTENSIONS, findMatchingVideoName } from './findMatchingVideoFile';
 import { alassOutputPath } from './generateAlassSubtitles';
 import { autosubsyncOutputPath } from './generateAutosubsyncSubtitles';
 import {
@@ -14,9 +14,17 @@ import {
   subtitleLanguageTag,
 } from './generateClaudesynchroSubtitles';
 import { ffsubsyncOutputPath } from './generateFfsubsyncSubtitles';
+import { isExtraVideo } from './mediaInfo';
 import { StateManager } from './stateManager';
 
 const ENGINE_OUTPUT_TAGS = ['.ffsubsync.', '.alass.', '.autosubsync.', '.claudesynchro.'];
+/** Subtitle files that count as "this video has subtitles" (only .srt / .txt are synced). */
+const OTHER_SUBTITLE_EXTENSIONS = ['.ass', '.ssa', '.vtt', '.sub'];
+
+/** The language subtitles are searched for: the first of CLAUDESYNCHRO_LANGUAGES. */
+export function searchLanguage(): string {
+  return claudesynchroLanguages()[0] || 'pl';
+}
 
 export type EngineStatus = 'done' | 'failed' | 'auto-skipped' | 'not-run' | 'n/a';
 
@@ -40,9 +48,23 @@ export interface LibraryFile {
   engines: Record<string, LibraryEngineState>;
 }
 
+export interface LibraryVideo {
+  path: string;
+  name: string;
+  dir: string;
+  root: string;
+  size: number;
+  mtime: number;
+  subtitles: Array<{ name: string; language: string | null }>;
+  /** External subtitles in the search language: tagged ('yes'), only untagged ones ('untagged'), none ('no'). */
+  target: 'yes' | 'untagged' | 'no';
+}
+
 export interface LibrarySnapshot {
   roots: string[];
   files: LibraryFile[];
+  videos: LibraryVideo[];
+  language: string;
   engines: string[];
   enabledEngines: string[];
   maxFailures: number;
@@ -144,6 +166,8 @@ export class Library {
       tracking.set(`${row.engine}\u0000${row.file_path}`, row);
     }
     const files: LibraryFile[] = [];
+    const videos: LibraryVideo[] = [];
+    const language = searchLanguage();
     const errors: string[] = [];
 
     const walk = async (root: string, directory: string): Promise<void> => {
@@ -158,22 +182,46 @@ export class Library {
         return;
       }
       const names = new Set(entries.map((entry) => entry.name));
+      const subtitlesOf = new Map<string, Array<{ name: string; language: string | null }>>();
+      const videoNames: string[] = [];
       for (const entry of entries) {
         const fullPath = join(directory, entry.name);
         if (entry.isDirectory()) {
           await walk(root, fullPath);
           continue;
         }
-        if (!entry.isFile() || ENGINE_OUTPUT_TAGS.some((tag) => entry.name.includes(tag))) {
+        if (!entry.isFile()) {
           continue;
         }
         const ext = extname(entry.name).toLowerCase();
-        if (ext !== '.srt' && !(includeTxt && ext === '.txt' && looksLikeSubtitleText(fullPath))) {
+        if ((VIDEO_EXTENSIONS as string[]).includes(ext)) {
+          videoNames.push(entry.name);
+          continue;
+        }
+        if (ENGINE_OUTPUT_TAGS.some((tag) => entry.name.includes(tag))) {
+          continue;
+        }
+        const isTxt = ext === '.txt';
+        if (ext !== '.srt' && !isTxt && !OTHER_SUBTITLE_EXTENSIONS.includes(ext)) {
           continue;
         }
         const videoName = findMatchingVideoName(basename(entry.name, extname(entry.name)), (n) => names.has(n));
         const video = videoName ? join(directory, videoName) : null;
-        const language = subtitleLanguageTag(fullPath, video ?? fullPath);
+        if (isTxt && !(video || includeTxt)) {
+          continue;
+        }
+        if (isTxt && !looksLikeSubtitleText(fullPath)) {
+          continue;
+        }
+        const subtitleLanguage = subtitleLanguageTag(fullPath, video ?? fullPath);
+        if (videoName) {
+          const list = subtitlesOf.get(videoName) ?? [];
+          list.push({ name: entry.name, language: subtitleLanguage });
+          subtitlesOf.set(videoName, list);
+        }
+        if (ext !== '.srt' && !(isTxt && includeTxt)) {
+          continue;
+        }
         let size = 0;
         let mtime = 0;
         try {
@@ -189,10 +237,40 @@ export class Library {
           dir: directory,
           root,
           video,
-          language,
+          language: subtitleLanguage,
           size,
           mtime,
-          engines: this.engineStates(fullPath, video, language, names, tracking, maxFailures),
+          engines: this.engineStates(fullPath, video, subtitleLanguage, names, tracking, maxFailures),
+        });
+      }
+      for (const videoName of videoNames) {
+        const fullPath = join(directory, videoName);
+        if (isExtraVideo(fullPath)) {
+          continue;
+        }
+        let size = 0;
+        let mtime = 0;
+        try {
+          const info = await stat(fullPath);
+          size = info.size;
+          mtime = info.mtimeMs;
+        } catch {
+          // listed but gone; keep the entry
+        }
+        const subtitles = subtitlesOf.get(videoName) ?? [];
+        videos.push({
+          path: fullPath,
+          name: videoName,
+          dir: directory,
+          root,
+          size,
+          mtime,
+          subtitles,
+          target: subtitles.some((sub) => sub.language === language)
+            ? 'yes'
+            : subtitles.some((sub) => sub.language === null)
+              ? 'untagged'
+              : 'no',
         });
       }
     };
@@ -201,9 +279,12 @@ export class Library {
       await walk(root, root);
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
+    videos.sort((a, b) => a.path.localeCompare(b.path));
     return {
       roots: config.includePaths,
       files,
+      videos,
+      language,
       engines: ALL_ENGINES,
       enabledEngines: getEnabledEngines(),
       maxFailures,

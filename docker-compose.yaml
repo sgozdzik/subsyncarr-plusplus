@@ -40,6 +40,12 @@ services:
       # - WHISPER_MODEL=base # tiny | base | small; only used when a movie has no English subtitles
       # - CLAUDESYNCHRO_THREADS=4 # CPU threads for Whisper/embeddings (default: all cores)
       # - OPENROUTER_API_KEY=sk-or-... # Optional: translation gap fill, cloud transcription/embeddings
+      # --- Finding subtitles (logins can also be entered in Settings → Subtitle search) ---
+      # - NAPISY24_USERNAME=me
+      # - NAPISY24_PASSWORD=secret
+      # - OPENSUBTITLES_API_KEY=... # optional
+      # - SUBTITLE_SEARCH_AUTO=true # search for missing subtitles automatically
+      # - SUBTITLE_SEARCH_DELAY_HOURS=24 # let Bazarr try first; 0 once Bazarr is switched off
       # Memory configuration (optional):
       # - NODE_OPTIONS=--max-old-space-size=1024 # Increase if you experience OOM errors (default: 512)
       # Timeout configuration (optional - uncomment and adjust if needed):

@@ -4,10 +4,19 @@
   const PAGES = [
     ['/', 'Dashboard'],
     ['/library', 'Library'],
+    ['/subtitles', 'Subtitles'],
     ['/settings', 'Settings'],
     ['/diagnostics', 'Diagnostics'],
   ];
-  const ENGINE_SHORT = { ffsubsync: 'F', autosubsync: 'Au', alass: 'Al', claudesynchro: 'Cs' };
+  const ENGINE_SHORT = { ffsubsync: 'F', autosubsync: 'Au', alass: 'Al', claudesynchro: 'Cs', search: 'S' };
+  const RUN_SOURCES = {
+    scheduled: 'scheduled',
+    manual: 'manual',
+    'manual-paths': 'manual',
+    library: 'Library',
+    subtitles: 'subtitle search',
+    'subtitles-auto': 'auto subtitle search',
+  };
 
   function renderNav() {
     const nav = document.getElementById('mainNav');
@@ -145,6 +154,7 @@
   window.UI = {
     TIMEZONE,
     ENGINE_SHORT,
+    RUN_SOURCES,
     api,
     escapeHtml,
     formatDateTime,

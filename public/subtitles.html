@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Subtitles · Subsyncarr++</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧬</text></svg>"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <div class="header-top">
+          <div>
+            <h1>🧬 Subsyncarr++</h1>
+            <p class="subtitle">
+              Subtitles: find missing subtitles by title and keep the ones that match the video by content
+            </p>
+          </div>
+          <nav id="mainNav" class="main-nav"></nav>
+        </div>
+      </header>
+
+      <div id="runBanner" class="run-banner hidden"></div>
+
+      <section>
+        <div class="section-header">
+          <h2>Automatic search</h2>
+          <div class="toolbar-actions">
+            <a href="/settings#subtitle-search" class="btn btn-secondary btn-sm">⚙ Settings</a>
+            <button
+              id="runDue"
+              class="btn btn-secondary btn-sm"
+              title="Search now for the videos that are due (or, if none are, the newest videos without subtitles)"
+            >
+              ✨ Search missing now
+            </button>
+          </div>
+        </div>
+        <div id="autoInfo" class="next-run">Loading…</div>
+        <div id="providers" class="provider-list"></div>
+      </section>
+
+      <section>
+        <div class="library-toolbar">
+          <input id="search" type="search" placeholder="Search videos and folders…" />
+          <select id="statusFilter">
+            <option value="missing">Missing subtitles</option>
+            <option value="all">All videos</option>
+            <option value="found">Found by Subsyncarr++</option>
+            <option value="notfound">Searched, nothing found yet</option>
+            <option value="embedded">Embedded subtitles only</option>
+            <option value="ignored">Ignored</option>
+          </select>
+          <div class="toolbar-actions">
+            <button id="expandAll" class="btn btn-secondary btn-sm">Expand all</button>
+            <button id="collapseAll" class="btn btn-secondary btn-sm">Collapse all</button>
+            <button id="rescan" class="btn btn-primary btn-sm" title="Scan the folders again">⟳ Refresh</button>
+          </div>
+        </div>
+        <div id="libraryInfo" class="library-info">Loading…</div>
+        <div class="engine-legend">
+          <span><span class="pill pill-done">PL</span> has subtitles</span>
+          <span><span class="pill pill-not-run">missing</span> no subtitles in the language</span>
+          <span><span class="pill pill-auto-skipped">not found</span> searched, will try again later</span>
+          <span>🔍 search and pick by hand · ✨ find the best match by content · ✏ search title for a folder</span>
+        </div>
+        <div id="tree" class="tree"></div>
+      </section>
+    </div>
+
+    <div id="selectionBar" class="selection-bar hidden">
+      <div class="selection-inner">
+        <strong id="selectionCount"></strong>
+        <span class="muted small"
+          >Each video is searched, up to the configured number of candidates is checked against the video, the best
+          match is saved and synced.</span
+        >
+        <div class="selection-actions">
+          <button id="clearSelection" class="btn btn-secondary btn-sm">Clear</button>
+          <button id="findSelected" class="btn btn-primary btn-sm">✨ Find subtitles</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="searchModal" class="modal hidden">
+      <div class="modal-content details-modal">
+        <div class="modal-header">
+          <h3 id="searchTitle">Search subtitles</h3>
+          <button class="btn-close" data-close>&times;</button>
+        </div>
+        <div class="details-body">
+          <p id="searchVideo" class="muted small file-path"></p>
+          <form id="searchForm" class="search-form">
+            <label>Title <input id="qTitle" type="text" required /></label>
+            <label>Year <input id="qYear" type="number" min="1900" max="2100" /></label>
+            <label class="episode-field">Season <input id="qSeason" type="number" min="0" max="100" /></label>
+            <label class="episode-field">Episode <input id="qEpisode" type="number" min="0" max="999" /></label>
+            <label>IMDb <input id="qImdb" type="text" placeholder="tt…" size="11" /></label>
+            <button type="submit" class="btn btn-primary btn-sm">🔍 Search</button>
+          </form>
+          <label class="checkbox small" id="rememberRow"
+            ><input type="checkbox" id="rememberTitle" /> Use this title (and year / IMDb) for every video in
+            <code id="rememberKey"></code
+          ></label>
+          <div id="searchNotes"></div>
+          <div id="searchResults"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="searchReset" class="btn btn-secondary" title="Forget earlier attempts and rejected candidates">
+            Reset attempts
+          </button>
+          <button id="searchFindAll" class="btn btn-primary" disabled>
+            ✨ Check these by content and keep the best
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="titleModal" class="modal hidden">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3>Search title</h3>
+          <button class="btn-close" data-close>&times;</button>
+        </div>
+        <p class="muted small">
+          Used for every video in <code id="titleKey"></code>. Subtitle sites often know a show or film under a
+          different name than the folder.
+        </p>
+        <form id="titleForm" class="form-stack">
+          <label>Title <input id="tTitle" type="text" class="wide-input" /></label>
+          <label>Year <input id="tYear" type="number" min="1900" max="2100" /></label>
+          <label>IMDb id <input id="tImdb" type="text" placeholder="tt0903747" /></label>
+          <div class="modal-actions">
+            <button type="button" id="titleClear" class="btn btn-secondary">Use the folder name</button>
+            <button type="submit" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="/common.js"></script>
+    <script src="/subtitles.js"></script>
+  </body>
+</html>

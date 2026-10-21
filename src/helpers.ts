@@ -23,6 +23,8 @@ export interface EngineOptions {
   /** Re-create the output even if it already exists (manual runs from the Library). */
   force?: boolean;
   onLog?: (line: string) => void;
+  /** Extra environment variables for the process (e.g. subtitle site logins). */
+  env?: Record<string, string>;
 }
 
 export interface ProcessOutcome {
@@ -67,7 +69,11 @@ export function runProcess(command: string, args: string[], options: EngineOptio
     let cancelled = false;
     let finished = false;
 
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+      env: options.env ? { ...process.env, ...options.env } : process.env,
+    });
 
     const killGroup = (signal: NodeJS.Signals) => {
       try {

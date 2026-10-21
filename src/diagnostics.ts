@@ -8,6 +8,7 @@ import { recentServerLog } from './debugLog';
 import { getEnabledEngines } from './engines';
 import { Scheduler } from './scheduler';
 import { StateManager } from './stateManager';
+import type { SubtitleSearchService } from './subtitleSearch';
 
 const ENV_KEYS = [
   'SCAN_PATHS',
@@ -26,7 +27,7 @@ const ENV_KEYS = [
   'PUID',
   'PGID',
 ];
-const ENV_PREFIXES = ['CLAUDESYNCHRO_', 'WHISPER_', 'OPENROUTER_'];
+const ENV_PREFIXES = ['CLAUDESYNCHRO_', 'WHISPER_', 'OPENROUTER_', 'NAPISY24_', 'OPENSUBTITLES_', 'SUBTITLE_'];
 const TOOLS_CACHE_MS = 10 * 60 * 1000;
 
 interface ToolInfo {
@@ -132,6 +133,7 @@ export interface DiagnosticsDeps {
   coordinator: ProcessingCoordinator;
   scheduler: Scheduler;
   dbPath: string;
+  subtitleSearch?: SubtitleSearchService;
 }
 
 /** Everything useful for debugging a problem remotely; also rendered as a copyable text report. */
@@ -187,11 +189,36 @@ export async function collectDiagnostics(deps: DiagnosticsDeps) {
       queue: coordinator.getQueue().map((r) => ({
         source: r.source,
         files: r.files?.length ?? null,
+        videos: r.videos?.length ?? null,
         paths: r.paths ?? null,
         engines: r.engines ?? null,
         force: !!r.force,
       })),
     },
+    subtitleSearch: deps.subtitleSearch
+      ? {
+          auto: deps.subtitleSearch.autoInfo(),
+          providers: deps.subtitleSearch.providerStatus(),
+          states: db.getSubtitleSearchStates().reduce<Record<string, number>>((counts, row) => {
+            const key = row.ignored ? 'ignored' : row.status;
+            counts[key] = (counts[key] ?? 0) + 1;
+            return counts;
+          }, {}),
+          recent: db
+            .getSubtitleSearchStates()
+            .filter((row) => row.last_search)
+            .sort((a, b) => (b.last_search ?? 0) - (a.last_search ?? 0))
+            .slice(0, 15)
+            .map((row) => ({
+              video: row.video_path,
+              status: row.status,
+              time: new Date(row.last_search!).toISOString(),
+              confidence: row.best_confidence,
+              candidate: row.candidate_key,
+              message: row.last_message,
+            })),
+        }
+      : null,
     recentRuns: stateManager.getRunHistory(5).map((r) => ({
       id: r.id,
       source: r.source,
@@ -250,6 +277,7 @@ export function renderReport(d: Diagnostics): string {
     '',
   );
   out.push('## State', '```json', JSON.stringify(d.state, null, 1), '```', '');
+  out.push('## Subtitle search', '```json', JSON.stringify(d.subtitleSearch, null, 1), '```', '');
   out.push('## Recent runs', '```json', JSON.stringify(d.recentRuns, null, 1), '```', '');
   out.push(`## Recent failures (${d.failures.length})`);
   for (const f of d.failures) {

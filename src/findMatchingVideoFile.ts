@@ -2,7 +2,7 @@ import { existsSync } from 'fs';
 import { basename, dirname, extname, join } from 'path';
 
 type VideoExtension = '.mkv' | '.mp4' | '.avi' | '.mov';
-const VIDEO_EXTENSIONS: VideoExtension[] = ['.mkv', '.mp4', '.avi', '.mov'];
+export const VIDEO_EXTENSIONS: VideoExtension[] = ['.mkv', '.mp4', '.avi', '.mov'];
 
 /**
  * Video file name for a subtitle base name ("Movie.pl" -> "Movie.mkv"), checked with `exists`.

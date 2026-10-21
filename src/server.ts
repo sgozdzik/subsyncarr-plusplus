@@ -13,6 +13,7 @@ import { Library, isInsideScanPaths } from './library';
 import { collectDiagnostics, renderReport } from './diagnostics';
 import { SCHEDULE_TIMEZONE } from './settings';
 import { getEnabledEngines } from './engines';
+import { SubtitleSearchService } from './subtitleSearch';
 
 export class SubsyncarrPlusServer {
   private app = express();
@@ -26,6 +27,7 @@ export class SubsyncarrPlusServer {
     private scheduler: Scheduler,
     private library: Library,
     private dbPath: string,
+    private subtitleSearch: SubtitleSearchService,
   ) {
     this.setupMiddleware();
     this.setupRoutes();
@@ -176,7 +178,11 @@ export class SubsyncarrPlusServer {
         this.stateManager.settings.update(req.body ?? {});
         this.scheduler.apply();
         this.library.invalidate();
-        console.log(`[${new Date().toISOString()}] Settings updated: ${JSON.stringify(req.body)}`);
+        // Logins and keys never go into the log (it is shown on the Diagnostics page).
+        const logged = JSON.stringify(req.body, (key, value) =>
+          /password|apikey|api_key|token|secret/i.test(key) && value ? '***' : value,
+        );
+        console.log(`[${new Date().toISOString()}] Settings updated: ${logged}`);
         res.json({
           ...this.stateManager.settings.snapshot(),
           scheduleInfo: this.scheduler.info(),
@@ -219,6 +225,8 @@ export class SubsyncarrPlusServer {
       });
     });
 
+    this.setupSubtitleRoutes();
+
     // Diagnostics for remote debugging
     this.app.get('/api/diagnostics', async (_req, res) => {
       res.json(
@@ -227,6 +235,7 @@ export class SubsyncarrPlusServer {
           coordinator: this.coordinator,
           scheduler: this.scheduler,
           dbPath: this.dbPath,
+          subtitleSearch: this.subtitleSearch,
         }),
       );
     });
@@ -238,6 +247,7 @@ export class SubsyncarrPlusServer {
           coordinator: this.coordinator,
           scheduler: this.scheduler,
           dbPath: this.dbPath,
+          subtitleSearch: this.subtitleSearch,
         }),
       );
       if (req.query.download === '1') {
@@ -342,6 +352,92 @@ export class SubsyncarrPlusServer {
       this.stateManager.resetSkipStatus(filePath, engine);
       res.json({ success: true });
     });
+  }
+
+  /** Subtitles page: videos without subtitles, search by title, downloads, search runs. */
+  private setupSubtitleRoutes() {
+    const handle =
+      (action: (req: express.Request) => Promise<unknown> | unknown) =>
+      async (req: express.Request, res: express.Response) => {
+        try {
+          res.json(await action(req));
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Unknown error';
+          console.log(`[${new Date().toISOString()}] ${req.method} ${req.path} failed: ${message}`);
+          res.status(/must be|required|not a |already exists/i.test(message) ? 400 : 500).json({ error: message });
+        }
+      };
+    const body = (req: express.Request) => (req.body ?? {}) as Record<string, unknown>;
+
+    this.app.get(
+      '/api/subtitles',
+      handle((req) => this.subtitleSearch.listVideos(req.query.refresh === '1')),
+    );
+    this.app.post(
+      '/api/subtitles/search',
+      handle((req) => {
+        console.log(
+          `[${new Date().toISOString()}] POST /api/subtitles/search ${String(body(req).video).split('/').pop()}`,
+        );
+        return this.subtitleSearch.searchCandidates(body(req).video, body(req).query as Record<string, unknown>);
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/download',
+      handle((req) => {
+        const b = body(req);
+        console.log(`[${new Date().toISOString()}] POST /api/subtitles/download ${String(b.video).split('/').pop()}`);
+        return this.subtitleSearch.download(
+          b.video,
+          b.candidate,
+          b.query as Record<string, unknown>,
+          b.replace === true,
+        );
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/find',
+      handle((req) => {
+        const b = body(req);
+        console.log(
+          `[${new Date().toISOString()}] POST /api/subtitles/find (${Array.isArray(b.videos) ? b.videos.length : 0} video(s))`,
+        );
+        return this.subtitleSearch.queueFind(b.videos, {
+          overrides: b.query as Record<string, unknown>,
+          candidates: b.candidates,
+        });
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/run-due',
+      handle(() => this.subtitleSearch.runDue('subtitles')),
+    );
+    this.app.put(
+      '/api/subtitles/title',
+      handle((req) => {
+        const b = body(req);
+        this.subtitleSearch.setTitle(b.titleKey, b.clear === true ? null : b);
+        return { success: true };
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/ignore',
+      handle((req) => {
+        this.subtitleSearch.setIgnored(body(req).video, body(req).ignored === true);
+        return { success: true };
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/reset',
+      handle((req) => {
+        this.subtitleSearch.reset(body(req).video);
+        return { success: true };
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/check',
+      handle((req) => this.subtitleSearch.check(body(req).provider)),
+    );
   }
 
   private setupWebSocket() {

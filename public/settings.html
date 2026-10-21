@@ -87,6 +87,104 @@
           </div>
         </section>
 
+        <section id="subtitle-search">
+          <h2>Subtitle search</h2>
+          <p class="muted">
+            Finds subtitles for videos that have none (the <a href="/subtitles">Subtitles</a> page), checks every
+            candidate against the video by content and keeps the best one. Passwords and keys are stored in the database
+            and never shown again.
+          </p>
+          <div class="form-grid">
+            <label>Sites</label>
+            <div>
+              <div id="providerList" class="form-row"></div>
+              <span class="source" id="providersSource"></span>
+              <div class="muted small">
+                napisy24: title search, downloads need a free account · napiprojekt: only subtitles made for exactly
+                your file (hash) · OpenSubtitles.com: needs an API key
+              </div>
+            </div>
+
+            <label for="n24User">napisy24 login</label>
+            <div>
+              <div class="secret-row">
+                <input type="text" id="n24User" autocomplete="off" placeholder="user name" />
+                <input type="password" id="n24Pass" autocomplete="new-password" placeholder="password" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="napisy24">Save &amp; test</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-forget="napisy24">Remove</button>
+              </div>
+              <span class="source" id="n24Source"></span>
+              <div class="small" id="n24Result"></div>
+            </div>
+
+            <label for="osKey">OpenSubtitles.com</label>
+            <div>
+              <div class="secret-row">
+                <input type="password" id="osKey" autocomplete="off" placeholder="API key" />
+                <input type="text" id="osUser" autocomplete="off" placeholder="user name (optional)" />
+                <input type="password" id="osPass" autocomplete="new-password" placeholder="password" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="opensubtitles">
+                  Save &amp; test
+                </button>
+                <button type="button" class="btn btn-secondary btn-sm" data-forget="opensubtitles">Remove</button>
+              </div>
+              <span class="source" id="osSource"></span>
+              <div class="muted small">
+                Free API key: opensubtitles.com → your profile → API consumers. With an account you get more downloads
+                per day.
+              </div>
+              <div class="small" id="osResult"></div>
+            </div>
+
+            <label for="subsAuto">Automatic search</label>
+            <div>
+              <label class="checkbox"
+                ><input type="checkbox" id="subsAuto" /> Search for missing subtitles automatically</label
+              >
+              <span class="source" id="subsAutoSource"></span>
+              <div class="form-stack">
+                <div>
+                  Every <input type="number" id="subsInterval" min="1" max="168" /> hours
+                  <span class="source" id="subsIntervalSource"></span>
+                </div>
+                <div>
+                  Wait <input type="number" id="subsDelay" min="0" max="720" /> hours after a video appears
+                  <span class="source" id="subsDelaySource"></span>
+                  <div class="muted small">
+                    While Bazarr also runs, this gives it the first go (24 h). Set 0 once Bazarr is switched off.
+                  </div>
+                </div>
+                <div>
+                  Up to <input type="number" id="subsMaxPerRun" min="1" max="500" /> videos per run, newest first
+                  <span class="source" id="subsMaxPerRunSource"></span>
+                </div>
+              </div>
+              <div class="muted small">
+                Videos that are not found are tried again: every run for 3 days, then daily for 2 weeks, weekly for 3
+                months, monthly after that. Candidates that did not match are not downloaded again.
+              </div>
+            </div>
+
+            <label for="subsCandidates">Checking candidates</label>
+            <div>
+              <div>
+                Check up to <input type="number" id="subsCandidates" min="1" max="20" /> candidates per video
+                <span class="source" id="subsCandidatesSource"></span>
+              </div>
+              <div>
+                Keep subtitles only if they match the video with at least
+                <input type="number" id="subsMinConfidence" min="1" max="100" />% confidence
+                <span class="source" id="subsMinConfidenceSource"></span>
+              </div>
+              <div class="muted small">
+                Each candidate is synced against the video (English track or transcript) like claudesynchro does;
+                subtitles for another episode or cut score low. Without an English track the first check transcribes the
+                audio once (cached).
+              </div>
+            </div>
+          </div>
+        </section>
+
         <div class="form-actions">
           <button type="button" id="resetDefaults" class="btn btn-secondary">Reset all to container defaults</button>
           <button type="submit" class="btn btn-primary">Save settings</button>
