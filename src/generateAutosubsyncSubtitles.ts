@@ -22,5 +22,24 @@ export async function generateAutosubsyncSubtitles(
     };
   }
 
-  return runEngineCommand('autosubsync', 'autosubsync', [videoPath, srtPath, outputPath], outputPath, options);
+  const result = await runEngineCommand(
+    'autosubsync',
+    'autosubsync',
+    [videoPath, srtPath, outputPath],
+    outputPath,
+    options,
+  );
+  // autosubsync models one offset and one speed change only. Subtitles that need cuts (another cut of
+  // the video, ads removed) make it refuse with "low quality of fit": a limit of the engine, not an
+  // error, and the other engines handle such files.
+  if (!result.success && !result.cancelled && /low quality of fit/i.test(result.stderr || '')) {
+    return {
+      ...result,
+      success: true,
+      skipped: true,
+      message:
+        'autosubsync could not fit these subtitles (it handles one shift only, these need cuts); other engines are used',
+    };
+  }
+  return result;
 }
