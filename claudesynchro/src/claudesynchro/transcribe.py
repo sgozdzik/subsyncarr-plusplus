@@ -160,6 +160,9 @@ def transcribe_local(
                 for cue in _split_segment(words, (start, chunk_start + seg.end, seg.text)):
                     cues.append(cue)
                     last_kept_end = max(last_kept_end, cue.end)
+                # Chunks are 20 min long: report as segments come, not only when a chunk is done.
+                if progress and info.duration:
+                    progress(min(1.0, (chunk_start + seg.end) / info.duration))
             if progress and info.duration:
                 progress(min(1.0, keep_before / info.duration))
             if last:
