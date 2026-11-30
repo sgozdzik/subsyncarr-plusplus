@@ -10,6 +10,23 @@ import { Scheduler } from './scheduler';
 import { StateManager } from './stateManager';
 import type { SubtitleSearchService } from './subtitleSearch';
 
+/**
+ * Commit and build date baked into the image (/app/build-info.json). Read from the file first:
+ * tools that recreate a container from the old one (Arcane, Portainer) copy its environment, so
+ * APP_COMMIT/APP_BUILD_DATE would still name the previous image.
+ */
+function buildInfo(): { commit: string; buildDate: string | null } {
+  try {
+    const info = JSON.parse(readFileSync(join(__dirname, '../build-info.json'), 'utf8'));
+    if (info.commit) {
+      return { commit: String(info.commit), buildDate: info.buildDate ? String(info.buildDate) : null };
+    }
+  } catch {
+    // Not built by the workflow (local run): fall back to the environment.
+  }
+  return { commit: process.env.APP_COMMIT || 'dev', buildDate: process.env.APP_BUILD_DATE || null };
+}
+
 const ENV_KEYS = [
   'SCAN_PATHS',
   'EXCLUDE_PATHS',
@@ -156,8 +173,8 @@ export async function collectDiagnostics(deps: DiagnosticsDeps) {
     app: {
       name: 'Subsyncarr++',
       version: appVersion(),
-      commit: process.env.APP_COMMIT || 'dev',
-      buildDate: process.env.APP_BUILD_DATE || null,
+      commit: buildInfo().commit,
+      buildDate: buildInfo().buildDate,
       node: process.version,
       uptimeSeconds: Math.round(process.uptime()),
       memory: { rss: memory.rss, heapUsed: memory.heapUsed },

@@ -18,7 +18,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '26'
           cache: 'npm'
 
       - name: Node lint, build and tests
@@ -34,7 +34,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.13'
 
       - name: claudesynchro tests
         run: |
@@ -56,7 +56,10 @@ jobs:
 
       # GHCR image names must be lowercase.
       - name: Image name
-        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/subsyncarr-plusplus" >> "$GITHUB_ENV"
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/subsyncarr-plusplus" >> "$GITHUB_ENV"
+          # Rebuilds the Python engines layer (latest ffsubsync, autosubsync, faster-whisper…) monthly.
+          echo "ENGINES_REFRESH=$(date -u +%Y-%m)" >> "$GITHUB_ENV"
 
       - name: Docker meta
         id: meta
@@ -91,6 +94,7 @@ jobs:
           build-args: |
             APP_COMMIT=${{ github.sha }}
             APP_BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+            ENGINES_REFRESH=${{ env.ENGINES_REFRESH }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -113,4 +117,5 @@ jobs:
           build-args: |
             APP_COMMIT=${{ github.sha }}
             APP_BUILD_DATE=${{ fromJSON(steps.meta.outputs.json).labels['org.opencontainers.image.created'] }}
+            ENGINES_REFRESH=${{ env.ENGINES_REFRESH }}
           cache-from: type=gha

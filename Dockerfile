@@ -1,6 +1,6 @@
-# Node 22 LTS on Debian (glibc). The claudesynchro engine needs onnxruntime and CTranslate2
-# (faster-whisper), which have no wheels for Alpine/musl.
-FROM node:22-bookworm-slim AS base
+# Node 26 LTS on Debian 13 (glibc; ffmpeg 7.1, Python 3.13). The claudesynchro engine needs
+# onnxruntime and CTranslate2 (faster-whisper), which have no wheels for Alpine/musl.
+FROM node:26-trixie-slim AS base
 
 ###############
 # BUILD STAGE #
@@ -15,8 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
-# Install every Python engine into its own venv
-RUN python3 -m venv /opt/venv/ffsubsync && \
+# Install every Python engine into its own venv. The engines are not pinned; the workflow passes
+# the month here so the cached layer is rebuilt (with their latest versions) once a month.
+ARG ENGINES_REFRESH=
+RUN echo "engines ${ENGINES_REFRESH}" && python3 -m venv /opt/venv/ffsubsync && \
     python3 -m venv /opt/venv/autosubsync && \
     python3 -m venv /opt/venv/claudesynchro && \
     /opt/venv/ffsubsync/bin/pip install --no-cache-dir --no-compile ffsubsync "setuptools<70" && \
@@ -88,6 +90,8 @@ VOLUME "/app/data"
 ARG APP_COMMIT=dev
 ARG APP_BUILD_DATE=
 ENV APP_COMMIT=${APP_COMMIT} APP_BUILD_DATE=${APP_BUILD_DATE}
+# Also as a file: containers recreated from an old one keep its environment, not the image's.
+RUN printf '{"commit":"%s","buildDate":"%s"}\n' "${APP_COMMIT}" "${APP_BUILD_DATE}" > /app/build-info.json
 
 # Runtime Env variables
 # Listen on all interfaces inside the container; the published port decides who can reach it.
