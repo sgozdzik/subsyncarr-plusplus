@@ -13,7 +13,7 @@ export interface NewznabItem {
   attrs: Record<string, string>;
 }
 
-export const TOKENS = { pl: 'PLSUBS', 'pl-image': 'PLPGS' } as const;
+export const TOKENS = { pl: 'PLSUBS', 'pl-image': 'PLPGS', srt: 'PLSRT' } as const;
 
 export function parseNewznabItems(xml: string): NewznabItem[] {
   const items: NewznabItem[] = [];
@@ -72,7 +72,7 @@ export function tagTitle(raw: string, token: string): string {
 }
 
 /** Replaces item titles (by item index) and returns the new document. */
-export function rewriteTitles(xml: string, items: NewznabItem[], tokens: Map<number, string>): string {
+export function rewriteTitles(xml: string, items: NewznabItem[], tokens: Map<number, string | string[]>): string {
   if (!tokens.size) {
     return xml;
   }
@@ -83,7 +83,10 @@ export function rewriteTitles(xml: string, items: NewznabItem[], tokens: Map<num
     if (!token) {
       return;
     }
-    out += xml.slice(last, item.titleStart) + tagTitle(xml.slice(item.titleStart, item.titleEnd), token);
+    const list = Array.isArray(token) ? token : [token];
+    out +=
+      xml.slice(last, item.titleStart) +
+      list.reduce((title, t) => tagTitle(title, t), xml.slice(item.titleStart, item.titleEnd));
     last = item.titleEnd;
   });
   return out + xml.slice(last);

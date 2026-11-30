@@ -1,7 +1,10 @@
 import { ReleaseProbeRow, SubsyncarrPlusDatabase } from '../database';
 import { ArrClient, ArrKind, Relevance } from './arr';
 import { SubtitleTrack } from './containers';
+import { getScanConfig } from '../config';
 import { GroupStats, groupStats, plLikelihood } from './likelihood';
+import { matchReleases } from './srtMatch';
+import { mapToLocal } from './webhook';
 import { TOKENS, NewznabItem, parseNewznabItems, releaseKey, rewriteTitles } from './newznab';
 import { NntpPool } from './nntp';
 import { ProbeResult, Verdict, probeNzb, subtitlesFromIndexer, verdictFromTracks } from './probe';
@@ -27,6 +30,8 @@ export interface StoredProbe extends Omit<ReleaseProbeRow, 'tracks' | 'audio'> {
 }
 
 interface RequestStats {
+  /** Releases tagged because Polish subtitles on the sites were made for that version. */
+  srt?: number;
   items: number;
   wanted: number;
   probed: number;
@@ -133,6 +138,79 @@ export class ReleaseCheckService {
       oldest.forEach(([k]) => this.relevanceCache.delete(k));
     }
     return value;
+  }
+
+  /** Looks up subtitles on napisy24 / OpenSubtitles (set by the server; absent in tests). */
+  subtitleLookup:
+    | ((
+        query: {
+          title: string;
+          year: number | null;
+          season: number | null;
+          episode: number | null;
+          imdbId: string | null;
+        },
+        folder: string | null,
+      ) => Promise<{ candidates: Array<{ provider: string; releases?: string[] }>; errors: Record<string, string> }>)
+    | null = null;
+
+  private srtCache = new Map<
+    string,
+    { at: number; ttl: number; releases: string[] | null; running?: Promise<string[] | null> }
+  >();
+  private srtLimiter = new Limiter(2);
+  readonly lookups: Array<{ at: number; label: string; found: number; releases: string[]; message: string }> = [];
+
+  /** Release names Polish subtitles on the sites were made for (remembered: 1 h for new episodes, else a day). */
+  private subtitleReleases(itemKey: string, relevance: Relevance): Promise<string[] | null> {
+    const cached = this.srtCache.get(itemKey);
+    if (cached?.running) {
+      return cached.running;
+    }
+    if (cached && Date.now() - cached.at < cached.ttl) {
+      return Promise.resolve(cached.releases);
+    }
+    const lookup = this.subtitleLookup;
+    if (!lookup || !relevance.query) {
+      return Promise.resolve(null);
+    }
+    const fresh = relevance.airDate && Date.now() - relevance.airDate < 3 * 86400000;
+    const ttl = fresh ? 3600000 : 86400000;
+    const folder = relevance.folder ? mapToLocal(relevance.folder, getScanConfig().includePaths) : null;
+    const running = this.srtLimiter
+      .run(() => lookup(relevance.query!, folder))
+      .then(({ candidates, errors }) => {
+        const found = candidates.filter((c) => c.provider !== 'napiprojekt');
+        const releases = [...new Set(found.flatMap((c) => c.releases || []))];
+        const message = Object.keys(errors).length
+          ? `errors: ${Object.entries(errors)
+              .map(([p, e]) => `${p}: ${e}`)
+              .join('; ')}`
+          : '';
+        this.lookups.unshift({
+          at: Date.now(),
+          label: relevance.label,
+          found: found.length,
+          releases: releases.slice(0, 20),
+          message,
+        });
+        this.lookups.length = Math.min(this.lookups.length, 50);
+        log(
+          `subtitle sites for ${relevance.label}: ${found.length} Polish subtitle(s)${releases.length ? ` for ${releases.slice(0, 5).join(', ')}` : ''}${message ? ` (${message})` : ''}`,
+        );
+        this.srtCache.set(itemKey, { at: Date.now(), ttl, releases });
+        return releases;
+      })
+      .catch((error) => {
+        log(`subtitle sites for ${relevance.label} failed: ${error instanceof Error ? error.message : error}`);
+        this.srtCache.set(itemKey, { at: Date.now(), ttl: 10 * 60000, releases: null });
+        return null;
+      });
+    if (this.srtCache.size > 5000) {
+      this.srtCache.clear();
+    }
+    this.srtCache.set(itemKey, { at: Date.now(), ttl, releases: null, running });
+    return running;
   }
 
   private groupCache: { at: number; value: Map<string, GroupStats> } | null = null;
@@ -355,7 +433,8 @@ export class ReleaseCheckService {
     });
 
     // 2. Which of the rest Sonarr/Radarr would want, best first per episode/movie.
-    if (unknown.length && client.configured && Date.now() < deadline) {
+    const srt = new Set<number>();
+    if ((unknown.length || knownIndexes.length) && client.configured && Date.now() < deadline) {
       const relevance = new Map<number, Relevance>();
       const limiter = new Limiter(4);
       // Known releases too (answers are cached): they show which quality tier is on offer.
@@ -427,15 +506,58 @@ export class ReleaseCheckService {
         clearTimeout(timer);
         stats.pending = toProbe.length - stats.probed;
       }
+
+      // 4. An episode/movie with no Polish text track inside its releases: ask the subtitle sites
+      // (once per episode/movie, remembered) which versions Polish subtitles were made for.
+      if (this.subtitleLookup) {
+        const perItem = new Map<string, number[]>();
+        [...unknown, ...knownIndexes]
+          .filter((index) => relevance.get(index)?.wanted)
+          .forEach((index) => {
+            const key = relevance.get(index)!.itemKey;
+            perItem.set(key, [...(perItem.get(key) || []), index]);
+          });
+        const jobs: Array<Promise<void>> = [];
+        for (const [key, list] of perItem) {
+          if (list.some((index) => verdicts.get(index) === 'pl')) {
+            continue;
+          }
+          jobs.push(
+            this.subtitleReleases(key, relevance.get(list[0])!).then((subtitleReleases) => {
+              if (!subtitleReleases || !subtitleReleases.length) {
+                return;
+              }
+              const levels = matchReleases(
+                list.map((index) => items[index].title),
+                subtitleReleases,
+              );
+              const best = Math.max(...levels);
+              if (best >= 1) {
+                list.forEach((index, n) => levels[n] === best && srt.add(index));
+              }
+            }),
+          );
+        }
+        if (jobs.length) {
+          let timer: NodeJS.Timeout | undefined;
+          await Promise.race([
+            Promise.allSettled(jobs),
+            new Promise<void>((resolve) => (timer = setTimeout(resolve, Math.max(0, deadline - Date.now())))),
+          ]);
+          clearTimeout(timer);
+        }
+      }
     }
 
-    const tokens = new Map<number, string>();
+    const tokens = new Map<number, string[]>();
     verdicts.forEach((verdict, index) => {
       if (verdict === 'pl' || verdict === 'pl-image') {
-        tokens.set(index, TOKENS[verdict]);
+        tokens.set(index, [TOKENS[verdict]]);
       }
     });
+    srt.forEach((index) => tokens.set(index, [...(tokens.get(index) || []), TOKENS.srt]));
     stats.tagged = tokens.size;
+    stats.srt = srt.size;
     return { xml: rewriteTitles(xml, items, tokens), stats };
   }
 
@@ -450,6 +572,7 @@ export class ReleaseCheckService {
       counts7d: counts,
       nzbToday: Object.fromEntries(config.indexers.map((i) => [i.name, this.db.countNzbDownload(day(), i.name, 0)])),
       requests: this.lastRequests,
+      lookups: this.lookups,
       recent: this.db.getRecentReleaseProbes(200).map((r) => ({
         ...r,
         tracks: JSON.parse(r.tracks || '[]'),

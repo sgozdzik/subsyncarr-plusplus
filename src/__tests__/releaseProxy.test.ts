@@ -334,3 +334,96 @@ describe('Sonarr/Radarr import webhook', () => {
     ]);
   });
 });
+
+describe('Polish subtitles on the sites (PLSRT)', () => {
+  it('matches releases by name, group, then source and service', async () => {
+    const { matchLevel } = await import('../release/srtMatch');
+    const sub = 'Show.S01E01.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb';
+    expect(matchLevel('Show.S01E01.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb', sub)).toBe(3);
+    expect(matchLevel('Show.S01E01.2160p.ATVP.WEB-DL.DDP5.1.H.265-NTb', sub)).toBe(2);
+    expect(matchLevel('Show.S01E01.1080p.WEB.H264-CAKES', sub)).toBe(1);
+    expect(matchLevel('Show.S01E01.1080p.NF.WEB-DL.H.264-XYZ', sub)).toBe(0);
+    expect(matchLevel('Show.S01E01.1080p.BluRay.x264-XYZ', sub)).toBe(0);
+  });
+});
+
+describe('ReleaseCheckService with subtitle sites', () => {
+  let db: SubsyncarrPlusDatabase;
+  let service: ReleaseCheckService;
+
+  beforeEach(() => {
+    db = new SubsyncarrPlusDatabase(join(mkdtempSync(join(tmpdir(), 'sspp-srt-')), 'test.db'));
+    const settings = new ReleaseCheckSettings(db);
+    settings.update({
+      enabled: true,
+      nntp: { host: 'news.test', username: 'u', password: 'p' },
+      sonarr: { url: 'http://sonarr.test', apiKey: 'key' },
+      indexers: [{ name: 'geek', url: 'https://indexer.test' }],
+    });
+    service = new ReleaseCheckService(db, settings);
+    const titles = [
+      'Show.S01E01.1080p.ATVP.WEB-DL.H.264-NTb',
+      'Show.S01E01.1080p.BluRay.x264-XYZ',
+      'Show.S01E01.1080p.WEB.H264-CAKES',
+    ];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    jest.spyOn(service as any, 'relevance').mockImplementation(async (...args: unknown[]) => ({
+      wanted: titles.includes(args[1] as string),
+      label: 'Show S01E01',
+      itemKey: 'e1',
+      rank: 3e6,
+      tier: 3,
+      score: 0,
+      reason: 'wanted',
+      query: { title: 'Show', year: null, season: 1, episode: 1, imdbId: null },
+      folder: null,
+      airDate: null,
+    }));
+  });
+
+  afterEach(() => {
+    service.close();
+    db.close();
+    jest.restoreAllMocks();
+  });
+
+  it('asks the sites when nothing has Polish inside and tags the matching versions', async () => {
+    jest.spyOn(service, 'probeLink').mockResolvedValue(result('no-pl'));
+    const lookup = jest.fn().mockResolvedValue({
+      candidates: [{ provider: 'napisy24', releases: ['Show.S01E01.1080p.ATVP.WEB-DL.DDP5.1.H.264-NTb'] }],
+      errors: {},
+    });
+    service.subtitleLookup = lookup;
+    const xml = rss([
+      'Show.S01E01.1080p.ATVP.WEB-DL.H.264-NTb',
+      'Show.S01E01.1080p.BluRay.x264-XYZ',
+      'Show.S01E01.1080p.WEB.H264-CAKES',
+    ]);
+    const out = await service.transform('sonarr', 'geek', xml);
+    expect(lookup).toHaveBeenCalledTimes(1);
+    expect(parseNewznabItems(out.xml).map((i) => i.title)).toEqual([
+      'Show.S01E01.1080p.ATVP.WEB-DL.H.264.PLSRT-NTb',
+      'Show.S01E01.1080p.BluRay.x264-XYZ',
+      'Show.S01E01.1080p.WEB.H264-CAKES',
+    ]);
+    expect(out.stats.srt).toBe(1);
+    // Remembered: the sites are not asked again.
+    await service.transform('sonarr', 'geek', xml);
+    expect(lookup).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not ask the sites when a release has Polish subtitles inside', async () => {
+    jest
+      .spyOn(service, 'probeLink')
+      .mockImplementation(async (link: string) => result(link.includes('id=0') ? 'pl' : 'no-pl'));
+    const lookup = jest.fn();
+    service.subtitleLookup = lookup;
+    const out = await service.transform(
+      'sonarr',
+      'geek',
+      rss(['Show.S01E01.1080p.ATVP.WEB-DL.H.264-NTb', 'Show.S01E01.1080p.WEB.H264-CAKES']),
+    );
+    expect(lookup).not.toHaveBeenCalled();
+    expect(parseNewznabItems(out.xml)[0].title).toBe('Show.S01E01.1080p.ATVP.WEB-DL.H.264.PLSUBS-NTb');
+  });
+});

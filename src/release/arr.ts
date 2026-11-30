@@ -19,6 +19,11 @@ export interface Relevance {
   tier: number;
   /** Custom format score the app gives the release. */
   score: number;
+  /** For looking up subtitles on the sites: what the release is, and the app's folder for it. */
+  query?: { title: string; year: number | null; season: number | null; episode: number | null; imdbId: string | null };
+  folder?: string | null;
+  /** First air date of the episode (ms), null for movies or when unknown. */
+  airDate?: number | null;
   reason: string;
 }
 
@@ -138,7 +143,19 @@ export class ArrClient {
           label,
         );
       }
-      return this.judge(profile, quality, score, label, `s${series.id}:${episodes.map((e) => e.id).join(',')}`);
+      const first = episodes[0];
+      return {
+        ...this.judge(profile, quality, score, label, `s${series.id}:${episodes.map((e) => e.id).join(',')}`),
+        query: {
+          title: series.title.replace(/\s*\((19|20)\d{2}\)$/, ''),
+          year: series.year ?? null,
+          season: first ? first.seasonNumber : null,
+          episode: first ? first.episodeNumber : null,
+          imdbId: series.imdbId || null,
+        },
+        folder: series.path ?? null,
+        airDate: first?.airDateUtc ? Date.parse(first.airDateUtc) : null,
+      };
     }
 
     const movie = parsed.movie;
@@ -159,7 +176,18 @@ export class ArrClient {
     if (required !== null && required >= 0 && languages.length && !languages.includes(required)) {
       return not('language not wanted in the profile', label);
     }
-    return this.judge(profile, quality, score, label, `m${movie.id}`);
+    return {
+      ...this.judge(profile, quality, score, label, `m${movie.id}`),
+      query: {
+        title: movie.title,
+        year: movie.year ?? null,
+        season: null,
+        episode: null,
+        imdbId: movie.imdbId || null,
+      },
+      folder: movie.path ?? movie.folderPath ?? null,
+      airDate: null,
+    };
   }
 
   private judge(
@@ -195,8 +223,23 @@ interface ParseResponse {
   title: string;
   parsedEpisodeInfo?: { quality?: { quality?: { id: number } } };
   parsedMovieInfo?: { quality?: { quality?: { id: number } } };
-  series?: { id: number; title: string; monitored: boolean; qualityProfileId: number };
-  episodes?: Array<{ id: number; seasonNumber: number; episodeNumber: number; hasFile: boolean; monitored: boolean }>;
+  series?: {
+    id: number;
+    title: string;
+    monitored: boolean;
+    qualityProfileId: number;
+    year?: number;
+    imdbId?: string;
+    path?: string;
+  };
+  episodes?: Array<{
+    id: number;
+    seasonNumber: number;
+    episodeNumber: number;
+    hasFile: boolean;
+    monitored: boolean;
+    airDateUtc?: string;
+  }>;
   movie?: {
     id: number;
     title: string;
@@ -205,6 +248,9 @@ interface ParseResponse {
     hasFile: boolean;
     qualityProfileId: number;
     originalLanguage?: { id: number };
+    imdbId?: string;
+    path?: string;
+    folderPath?: string;
   };
   /** Languages the app assumes for the release (unknown means the original language). */
   languages?: Array<{ id: number; name: string }>;

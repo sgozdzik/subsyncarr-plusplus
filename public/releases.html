@@ -157,6 +157,28 @@
 
       <section>
         <div class="section-header">
+          <h2>Subtitle sites</h2>
+        </div>
+        <p class="muted small">
+          When no release of an episode/movie has Polish subtitles inside, napisy24 and OpenSubtitles.com are asked once
+          (remembered 1 h for new episodes, a day otherwise). Releases matching a version the Polish subtitles were made
+          for get <code>PLSRT</code>: the same release, else the same group, else the same source and service.
+        </p>
+        <table class="details-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Episode / movie</th>
+              <th>Polish subtitles</th>
+              <th>Made for</th>
+            </tr>
+          </thead>
+          <tbody id="lookupRows"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <div class="section-header">
           <h2>Imports from Sonarr/Radarr</h2>
         </div>
         <p class="muted small">

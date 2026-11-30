@@ -105,9 +105,17 @@
           ) => `<tr><td class="nowrap">${formatDateTime(r.at)}</td><td>${escapeHtml(r.arr)}/${escapeHtml(r.indexer)}</td>
           <td>${escapeHtml(r.type)}</td><td>${r.stats.items}</td><td>${r.stats.wanted}</td>
           <td>${r.stats.probed}${r.stats.pending ? ` (+${r.stats.pending} running)` : ''}</td><td>${r.stats.cached}</td>
-          <td>${r.stats.tagged}</td><td>${formatDuration(r.ms)}</td></tr>`,
+          <td>${r.stats.tagged}${r.stats.srt ? ` (${r.stats.srt} PLSRT)` : ''}</td><td>${formatDuration(r.ms)}</td></tr>`,
         )
         .join('') || '<tr><td colspan="9" class="muted">No searches since the last restart.</td></tr>';
+    $('lookupRows').innerHTML =
+      (data.lookups || [])
+        .map(
+          (l) => `<tr><td class="nowrap">${formatDateTime(l.at)}</td><td>${escapeHtml(l.label)}</td>
+          <td>${l.found}${l.message ? `<div class="muted small">${escapeHtml(l.message)}</div>` : ''}</td>
+          <td class="small mono">${l.releases.map(escapeHtml).join('<br>')}</td></tr>`,
+        )
+        .join('') || '<tr><td colspan="4" class="muted">No lookups since the last restart.</td></tr>';
     $('importRows').innerHTML =
       (data.imports || [])
         .map(

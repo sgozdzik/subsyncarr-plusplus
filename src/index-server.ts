@@ -54,6 +54,8 @@ async function main() {
     stateManager.getDatabase(),
     new ReleaseCheckSettings(stateManager.getDatabase()),
   );
+  // When no release has Polish subtitles inside: which versions do napisy24/OpenSubtitles have them for?
+  releaseCheck.subtitleLookup = (query, folder) => subtitleSearch.lookup(query, folder);
   const server = new SubsyncarrPlusServer(
     coordinator,
     stateManager,

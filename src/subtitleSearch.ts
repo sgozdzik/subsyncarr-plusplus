@@ -344,6 +344,39 @@ export class SubtitleSearchService {
     return video;
   }
 
+  /**
+   * Searches napisy24 and OpenSubtitles.com without a video (release check: are there Polish
+   * subtitles for this episode/movie, and for which releases). `folder`: the local series/movie
+   * folder, whose saved search title wins.
+   */
+  async lookup(
+    query: SearchQuery,
+    folder?: string | null,
+  ): Promise<{ candidates: Candidate[]; errors: Record<string, string> }> {
+    let q = query;
+    if (folder) {
+      const saved = this.db.getSubtitleTitles().find((t) => t.title_key === folder);
+      if (saved) {
+        q = { ...q, title: saved.title || q.title, year: saved.year ?? q.year, imdbId: saved.imdb_id || q.imdbId };
+      }
+    }
+    const providers = this.settings
+      .subtitleSearch()
+      .providers.value.filter((p) => p !== 'napiprojekt') // hash only: needs the file
+      .join(',');
+    if (!providers) {
+      return { candidates: [], errors: {} };
+    }
+    const { json, stderr } = await this.cli<{ candidates: Candidate[]; errors: Record<string, string> }>(
+      ['subs', 'search', '--json', '--providers', providers, ...queryArgs(q)],
+      60000,
+    );
+    if (!json) {
+      throw new Error(`Search failed: ${stderr.trim().split('\n').slice(-2).join(' ') || 'no answer'}`);
+    }
+    return { candidates: json.candidates || [], errors: json.errors || {} };
+  }
+
   async searchCandidates(videoArg: unknown, overrides?: Partial<SearchQuery>) {
     const video = this.checkVideo(videoArg);
     const roots = (await this.library.get()).roots;
