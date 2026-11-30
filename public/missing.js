@@ -136,7 +136,10 @@
         return `<div class="media-row">${poster(g.item)}
             <div class="media-main"><div class="media-title">${head} ${chips}</div>
               <div class="media-sub">${g.videos.length} episode(s) without Polish subtitles: ${esc(codes.slice(0, 8).join(', '))}${codes.length > 8 ? '…' : ''}</div></div>
-            <div class="media-actions"><button class="btn btn-ghost btn-sm" data-toggle="${esc(g.key)}">${open ? 'Hide episodes' : 'Episodes'}</button></div>
+            <div class="media-actions">
+              <button class="btn btn-ghost btn-sm" data-toggle="${esc(g.key)}">${open ? 'Hide episodes' : `Show ${g.videos.length} episode(s)`}</button>
+              ${g.item ? `<button class="btn btn-secondary btn-sm" data-findall="${esc(g.key)}">Find releases with PL</button>` : ''}
+            </div>
           </div><div class="episodes${open ? '' : ' hidden'}" data-episodes="${esc(g.key)}">${eps}</div>`;
       })
       .join('');
@@ -198,20 +201,17 @@
     );
   }
 
-  $('missingList').addEventListener('click', async (event) => {
-    const toggle = event.target.closest('[data-toggle]');
-    if (toggle) {
-      const key = toggle.dataset.toggle;
-      state.open.has(key) ? state.open.delete(key) : state.open.add(key);
-      const box = document.querySelector(`[data-episodes="${CSS.escape(key)}"]`);
-      box?.classList.toggle('hidden', !state.open.has(key));
-      toggle.textContent = state.open.has(key) ? 'Hide episodes' : 'Episodes';
-      return;
+  function setOpen(key, open) {
+    open ? state.open.add(key) : state.open.delete(key);
+    document.querySelector(`[data-episodes="${CSS.escape(key)}"]`)?.classList.toggle('hidden', !open);
+    const toggle = document.querySelector(`[data-toggle="${CSS.escape(key)}"]`);
+    const group = state.groups.find((g) => g.key === key);
+    if (toggle && group) {
+      toggle.textContent = open ? 'Hide episodes' : `Show ${group.videos.length} episode(s)`;
     }
-    const find = event.target.closest('[data-find]');
-    if (!find) {
-      return;
-    }
+  }
+
+  async function runFind(find) {
     const video = find.dataset.find;
     const box = document.querySelector(`.release-results[data-for="${CSS.escape(video)}"]`);
     box.classList.remove('hidden');
@@ -221,10 +221,46 @@
     try {
       const data = await api('/api/arr/releases', { method: 'POST', body: { video } });
       renderReleases(box, data, video, find.dataset.label);
+      return (data.releases || []).filter((r) => r.pl === 'PLSUBS').length;
     } catch (error) {
       box.innerHTML = `<div class="release-summary bad">${esc(error.message)}</div>`;
+      return 0;
     } finally {
       find.disabled = false;
+    }
+  }
+
+  $('missingList').addEventListener('click', async (event) => {
+    const toggle = event.target.closest('[data-toggle]');
+    if (toggle) {
+      setOpen(toggle.dataset.toggle, !state.open.has(toggle.dataset.toggle));
+      return;
+    }
+    const all = event.target.closest('[data-findall]');
+    if (all) {
+      // Every episode of the series in turn (one search at a time, so the indexers are not flooded).
+      const key = all.dataset.findall;
+      setOpen(key, true);
+      all.disabled = true;
+      const buttons = [...document.querySelectorAll(`[data-episodes="${CSS.escape(key)}"] [data-find]`)];
+      let withPl = 0;
+      for (const [i, btn] of buttons.entries()) {
+        all.textContent = `Searching ${i + 1} of ${buttons.length}…`;
+        if ((await runFind(btn)) > 0) {
+          withPl++;
+        }
+      }
+      all.disabled = false;
+      all.textContent = 'Find releases with PL';
+      toast(
+        `${withPl} of ${buttons.length} episode(s) have a release with Polish subtitles inside`,
+        withPl ? 'success' : 'info',
+      );
+      return;
+    }
+    const find = event.target.closest('[data-find]');
+    if (find) {
+      await runFind(find);
     }
   });
 
