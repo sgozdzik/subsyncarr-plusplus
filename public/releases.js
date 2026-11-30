@@ -30,7 +30,7 @@
     $('nntpPass').value = '';
     $('nntpPass').placeholder = s.nntp.passwordSet ? 'password saved' : 'password';
     $('nntpConnections').value = s.nntp.connections;
-    for (const kind of ['sonarr', 'radarr']) {
+    for (const kind of ['sonarr', 'radarr', 'jellyfin']) {
       $(`${kind}Url`).value = s[kind].url;
       $(`${kind}Key`).value = '';
       $(`${kind}Key`).placeholder = s[kind].apiKeySet ? 'API key saved' : 'API key';
@@ -43,6 +43,9 @@
     $('maxPerRequest').value = s.maxPerRequest;
     $('nzbPerDay').value = s.nzbPerDay;
     $('maxMb').value = s.maxMegabytes;
+    $('replaceEnabled').checked = s.replaceEnabled;
+    $('replaceDays').value = s.replaceAfterDays;
+    $('replacePerDay').value = s.replacePerDay;
     const first = s.indexers[0]?.name || '<name>';
     $('proxyExample').textContent = `http://subsyncarr:3000/indexer/sonarr/${first}  ·  …/indexer/radarr/${first}`;
   }
@@ -59,6 +62,10 @@
       },
       sonarr: { url: $('sonarrUrl').value.trim() },
       radarr: { url: $('radarrUrl').value.trim() },
+      jellyfin: { url: $('jellyfinUrl').value.trim() },
+      replaceEnabled: $('replaceEnabled').checked,
+      replaceAfterDays: Number($('replaceDays').value),
+      replacePerDay: Number($('replacePerDay').value),
       indexers: [...document.querySelectorAll('.indexer-row')]
         .map((row) => ({
           name: row.querySelector('.ix-name').value.trim(),
@@ -74,6 +81,7 @@
     if ($('nntpPass').value) body.nntp.password = $('nntpPass').value;
     if ($('sonarrKey').value) body.sonarr.apiKey = $('sonarrKey').value.trim();
     if ($('radarrKey').value) body.radarr.apiKey = $('radarrKey').value.trim();
+    if ($('jellyfinKey').value) body.jellyfin.apiKey = $('jellyfinKey').value.trim();
     return body;
   }
 
@@ -135,6 +143,16 @@
             .join('')}</td></tr>`,
         )
         .join('') || '<tr><td colspan="4" class="muted">No imports since the last restart.</td></tr>';
+    const HUNT = { grabbed: ['grabbed', 'ok'], none: ['nothing with PL', ''], error: ['error', 'bad'] };
+    $('huntRows').innerHTML =
+      (data.hunts || [])
+        .map((e) => {
+          const [label, cls] = HUNT[e.outcome] || [e.outcome, ''];
+          return `<tr><td class="nowrap">${formatDateTime(e.at)}</td><td>${escapeHtml(e.label)} <span class="faint">· ${e.how === 'auto' ? 'automatic' : 'by hand'}</span></td>
+          <td><span class="chip ${cls}">${label}</span></td>
+          <td><div class="mono small">${escapeHtml(e.release || '')}</div><div class="muted small">${escapeHtml(e.message || '')}</div></td></tr>`;
+        })
+        .join('') || '<tr><td colspan="4" class="muted">Nothing yet.</td></tr>';
     const shown = showAllProbes ? data.recent : data.recent.slice(0, 25);
     $('probeMore').classList.toggle('hidden', showAllProbes || data.recent.length <= 25);
     $('probeMore').textContent = `Show all ${data.recent.length}`;

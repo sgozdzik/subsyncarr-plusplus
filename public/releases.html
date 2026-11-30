@@ -135,6 +135,25 @@
         </div>
       </section>
       <section>
+        <div class="section-header">
+          <h2>Releases with Polish subtitles grabbed as replacements</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Video</th>
+                <th>Result</th>
+                <th>Release</th>
+              </tr>
+            </thead>
+            <tbody id="huntRows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
         <h2>Check an NZB</h2>
         <div class="secret-row">
           <input type="text" id="probeLink" class="wide-input" placeholder="NZB link (https://…)" />
@@ -194,6 +213,37 @@
                 <button type="button" class="btn btn-secondary btn-sm" data-test="radarr">Save &amp; test</button>
               </div>
               <div class="small" id="radarrResult"></div>
+            </div>
+
+            <label for="jellyfinUrl">Jellyfin</label>
+            <div>
+              <div class="secret-row">
+                <input type="text" id="jellyfinUrl" autocomplete="off" placeholder="http://192.168.50.233:8096" />
+                <input type="password" id="jellyfinKey" autocomplete="off" placeholder="API key" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="jellyfin">Save &amp; test</button>
+              </div>
+              <div class="small" id="jellyfinResult"></div>
+              <div class="muted small">
+                Optional. Jellyfin is told about each new Polish subtitle file, so it shows up without waiting for a
+                library scan. API key: Jellyfin → Dashboard → API Keys.
+              </div>
+            </div>
+
+            <label for="replaceEnabled">Replace when missing</label>
+            <div>
+              <label class="checkbox"
+                ><input type="checkbox" id="replaceEnabled" /> Grab a release with Polish subtitles inside for videos
+                that still have none</label
+              >
+              <div class="form-row" style="margin-top: 6px">
+                <span>after <input type="number" id="replaceDays" min="1" max="365" /> days without subtitles,</span>
+                <span>at most <input type="number" id="replacePerDay" min="1" max="50" /> per day</span>
+              </div>
+              <div class="muted small">
+                Sonarr/Radarr search for the episode or movie; the best release tagged PLSUBS is grabbed and replaces
+                the file (also by hand: Subtitles → Without Polish subtitles). Each video is tried at most every 14
+                days.
+              </div>
             </div>
 
             <label>Indexers</label>

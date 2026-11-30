@@ -11,6 +11,9 @@ import { SubtitleSearchService } from './subtitleSearch';
 import { ReleaseCheckService } from './release/service';
 import { ReleaseCheckSettings } from './release/settings';
 import { ArrImportHandler } from './release/importHandler';
+import { ArrLibrary } from './release/arrLibrary';
+import { JellyfinNotifier } from './release/jellyfin';
+import { getScanConfig } from './config';
 
 // Keep recent log lines for the Diagnostics page.
 captureConsole();
@@ -56,6 +59,52 @@ async function main() {
   );
   // When no release has Polish subtitles inside: which versions do napisy24/OpenSubtitles have them for?
   releaseCheck.subtitleLookup = (query, folder) => subtitleSearch.lookup(query, folder);
+  const arrLibrary = new ArrLibrary(
+    stateManager.getDatabase(),
+    (kind) => releaseCheck.arr(kind),
+    (kind, keys) => releaseCheck.hunt(kind, keys),
+  );
+  subtitleSearch.metadata = (video) => arrLibrary.metadataFor(video);
+  const jellyfin = new JellyfinNotifier(
+    () => releaseCheck.settings.config().jellyfin,
+    () => getScanConfig().includePaths,
+  );
+  releaseCheck.jellyfinTest = () => jellyfin.test();
+  subtitleSearch.onSaved = (_video, subtitle, kind) => jellyfin.notify(subtitle, kind);
+  arrLibrary.items().catch(() => undefined);
+
+  // Videos still without Polish subtitles after N days: grab a release that has them inside.
+  let replacing = false;
+  const replaceTick = async () => {
+    const config = releaseCheck.settings.config();
+    if (!config.replaceEnabled || replacing) {
+      return;
+    }
+    replacing = true;
+    try {
+      const { videos } = await subtitleSearch.listVideos();
+      const missing = videos
+        .filter((v) => v.target === 'no' && v.state?.status === 'not-found' && !v.state.ignored)
+        .sort((a, b) => (a.state?.first_seen ?? 0) - (b.state?.first_seen ?? 0))
+        .map((v) => {
+          const g = v.guess;
+          const label =
+            g.season != null && g.episode != null
+              ? `${g.title} S${String(g.season).padStart(2, '0')}E${String(g.episode).padStart(2, '0')}`
+              : `${g.title}${g.year ? ` (${g.year})` : ''}`;
+          return { path: v.path, label, since: v.state?.first_seen ?? Date.now() };
+        });
+      await arrLibrary.autoReplace(missing, { afterDays: config.replaceAfterDays, perDay: config.replacePerDay });
+    } catch (error) {
+      console.log(
+        `[${new Date().toISOString()}] [pl-replace] failed: ${error instanceof Error ? error.message : error}`,
+      );
+    } finally {
+      replacing = false;
+    }
+  };
+  setTimeout(replaceTick, 5 * 60 * 1000).unref?.();
+  setInterval(replaceTick, 60 * 60 * 1000).unref?.();
   const server = new SubsyncarrPlusServer(
     coordinator,
     stateManager,
@@ -65,6 +114,8 @@ async function main() {
     subtitleSearch,
     releaseCheck,
     new ArrImportHandler(subtitleSearch, library),
+    arrLibrary,
+    jellyfin,
   );
 
   // Start HTTP server

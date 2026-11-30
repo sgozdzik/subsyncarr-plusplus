@@ -114,7 +114,20 @@ export class ReleaseCheckService {
     return this.pool;
   }
 
-  private arr(kind: ArrKind): ArrClient {
+  /** Hunted items ("sonarr:e12", "radarr:m3") -> until when they count as wanted. */
+  private hunting = new Map<string, number>();
+
+  /**
+   * Makes the next searches for these items check releases even though they have a file: used
+   * when looking for a release with Polish subtitles to replace a video that has none.
+   */
+  hunt(kind: ArrKind, keys: string[], ms = 10 * 60 * 1000): void {
+    const until = Date.now() + ms;
+    keys.forEach((k) => this.hunting.set(`${kind}:${k}`, until));
+    this.relevanceCache.clear();
+  }
+
+  arr(kind: ArrKind): ArrClient {
     const config = this.settings.config()[kind];
     const key = `${config.url}|${config.apiKey}`;
     const cached = this.clients[kind];
@@ -122,6 +135,7 @@ export class ReleaseCheckService {
       return cached.client;
     }
     const client = new ArrClient(kind, config);
+    client.hunted = (item) => (this.hunting.get(`${kind}:${item}`) ?? 0) > Date.now();
     this.clients[kind] = { key, client };
     this.relevanceCache.clear();
     return client;
@@ -609,8 +623,17 @@ export class ReleaseCheckService {
         return { ok: false, message: error instanceof Error ? error.message : String(error) };
       }
     }
+    if (what === 'jellyfin') {
+      if (!this.jellyfinTest) {
+        return { ok: false, message: 'Not available' };
+      }
+      return this.jellyfinTest();
+    }
     throw new Error(`Unknown test: ${what}`);
   }
+
+  /** Set by the server: checks the Jellyfin connection. */
+  jellyfinTest: (() => Promise<{ ok: boolean; message: string }>) | null = null;
 
   /** Manual check of one NZB link (from the Releases page). Not stored. */
   async probeManual(link: unknown): Promise<ProbeResult & { ms: number }> {

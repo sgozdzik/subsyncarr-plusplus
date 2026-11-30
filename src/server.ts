@@ -16,6 +16,8 @@ import { getEnabledEngines } from './engines';
 import { SubtitleSearchService } from './subtitleSearch';
 import { ReleaseCheckService } from './release/service';
 import { ArrImportHandler } from './release/importHandler';
+import { ArrLibrary } from './release/arrLibrary';
+import { JellyfinNotifier } from './release/jellyfin';
 
 export class SubsyncarrPlusServer {
   private app = express();
@@ -32,6 +34,8 @@ export class SubsyncarrPlusServer {
     private subtitleSearch: SubtitleSearchService,
     private releaseCheck: ReleaseCheckService,
     private arrImports: ArrImportHandler,
+    private arrLibrary: ArrLibrary | null = null,
+    private jellyfin: JellyfinNotifier | null = null,
   ) {
     this.setupMiddleware();
     this.setupRoutes();
@@ -466,7 +470,78 @@ export class SubsyncarrPlusServer {
 
     this.app.get(
       '/api/releases',
-      handle(() => ({ ...this.releaseCheck.overview(), imports: this.arrImports.events })),
+      handle(() => ({
+        ...this.releaseCheck.overview(),
+        imports: this.arrImports.events,
+        hunts: this.arrLibrary?.huntLog().slice(0, 50) ?? [],
+        jellyfin: this.jellyfin?.events ?? [],
+      })),
+    );
+
+    // Sonarr/Radarr library: posters, calendar, and finding a release with Polish subtitles inside.
+    this.app.get(
+      '/api/arr/items',
+      handle(async (req) => {
+        const items = this.arrLibrary ? await this.arrLibrary.items(req.query.refresh === '1') : [];
+        return { items };
+      }),
+    );
+    this.app.get('/api/arr/poster/:kind/:id', async (req, res) => {
+      const kind = req.params.kind;
+      const id = Number(req.params.id);
+      if ((kind !== 'sonarr' && kind !== 'radarr') || !Number.isInteger(id) || !this.arrLibrary) {
+        res.status(404).end();
+        return;
+      }
+      try {
+        const image = await this.arrLibrary.poster(kind, id);
+        if (!image) {
+          res.status(404).end();
+          return;
+        }
+        res.set('Cache-Control', 'public, max-age=86400').type(image.type).send(image.body);
+      } catch {
+        res.status(404).end();
+      }
+    });
+    this.app.get(
+      '/api/arr/calendar',
+      handle(async (req) => {
+        const days = Math.min(30, Math.max(1, parseInt(String(req.query.days ?? '7'), 10) || 7));
+        return this.arrLibrary ? this.arrLibrary.calendar(days) : { entries: [], errors: [] };
+      }),
+    );
+    this.app.post(
+      '/api/arr/releases',
+      handle(async (req) => {
+        const video = body(req).video;
+        if (typeof video !== 'string' || !isInsideScanPaths(video) || !this.arrLibrary) {
+          throw new Error('video must be a file in the scan paths');
+        }
+        console.log(`[${new Date().toISOString()}] POST /api/arr/releases ${video.split('/').pop()}`);
+        const found = await this.arrLibrary.releasesFor(video);
+        return { kind: found.item.kind, itemId: found.item.id, label: found.label, releases: found.releases };
+      }),
+    );
+    this.app.post(
+      '/api/arr/grab',
+      handle(async (req) => {
+        const b = body(req);
+        if ((b.kind !== 'sonarr' && b.kind !== 'radarr') || !this.arrLibrary) {
+          throw new Error('kind must be sonarr or radarr');
+        }
+        await this.arrLibrary.grab(b.kind, String(b.guid ?? ''), Number(b.indexerId));
+        this.arrLibrary.logHunt({
+          at: Date.now(),
+          video: String(b.video ?? ''),
+          label: String(b.label ?? ''),
+          how: 'manual',
+          outcome: 'grabbed',
+          release: String(b.title ?? ''),
+          message: 'picked by hand',
+        });
+        return { success: true };
+      }),
     );
     // Sonarr/Radarr Connect → Webhook (On Import, On Upgrade): search subtitles for the new file now.
     this.app.post(

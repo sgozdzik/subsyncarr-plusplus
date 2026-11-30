@@ -7,6 +7,7 @@ import { SubtitleSearchState, SubtitleTitle } from './database';
 import { EngineOptions, ProcessingResult, runProcess } from './helpers';
 import { Library, LibrarySnapshot, LibraryVideo, isInsideScanPaths, searchLanguage } from './library';
 import { MediaGuess, guessMedia } from './mediaInfo';
+import { getScanConfig } from './config';
 import { StateManager } from './stateManager';
 
 const HOUR = 3600000;
@@ -127,6 +128,10 @@ export function isCandidate(value: unknown): value is Candidate {
  */
 export class SubtitleSearchService {
   private coordinator: ProcessingCoordinator | null = null;
+  /** IMDb id and year from Sonarr/Radarr for a video (set by the server; absent in tests). */
+  metadata: ((video: string) => { imdbId: string | null; year: number | null } | null) | null = null;
+  /** Called when a subtitle file was saved next to a video (Jellyfin is told about it). */
+  onSaved: ((video: string, subtitle: string, kind: 'movie' | 'episode' | null) => void) | null = null;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
 
@@ -181,8 +186,25 @@ export class SubtitleSearchService {
       season: guess.season,
       episode: guess.episode,
       imdbId: saved?.imdb_id || guess.imdbId,
-      ...cleanQuery(overrides),
     };
+    // Sonarr/Radarr only fill what is missing: a title saved by hand or read from the name wins.
+    if (!query.imdbId || query.year === null) {
+      let known: { imdbId: string | null; year: number | null } | null = null;
+      try {
+        known = this.metadata?.(video) ?? null;
+      } catch {
+        known = null;
+      }
+      if (known) {
+        const imdb = cleanQuery({ imdbId: known.imdbId }).imdbId ?? null;
+        query.imdbId = query.imdbId || imdb;
+        // A series' year only helps when the title came from its folder (episodes have their own).
+        if (query.year === null && guess.kind === 'movie') {
+          query.year = known.year;
+        }
+      }
+    }
+    Object.assign(query, cleanQuery(overrides));
     return { guess, query };
   }
 
@@ -448,11 +470,21 @@ export class SubtitleSearchService {
       last_message: json.message,
     });
     this.library.invalidate();
+    this.saved(video, target);
     let run: SubmitResult | null = null;
     if (this.coordinator) {
       run = await this.coordinator.submit({ source: 'subtitles', files: [target], force: replace });
     }
     return { target, message: json.message, run };
+  }
+
+  private saved(video: string, subtitle: string): void {
+    try {
+      const kind = guessMedia(video, getScanConfig().includePaths).kind;
+      this.onSaved?.(video, subtitle, kind === 'movie' ? 'movie' : kind === 'episode' ? 'episode' : null);
+    } catch {
+      // Telling others is a nicety; the subtitle is saved either way.
+    }
   }
 
   /** Queues a search run: every video is searched, candidates are checked by content, the best is kept. */
@@ -618,6 +650,7 @@ export class SubtitleSearchService {
           last_message: json.message,
         });
         this.library.invalidate();
+        this.saved(item.video, json.output || item.target);
         return {
           success: true,
           message: `Found: ${json.message}${tried}`,

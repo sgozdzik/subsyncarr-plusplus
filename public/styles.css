@@ -1899,3 +1899,103 @@ a.kpi:hover {
   word-break: break-all;
   max-width: 520px;
 }
+
+/* Subtitles: one row per film / series */
+.media-list {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.media-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.media-list > :last-child {
+  border-bottom: none;
+}
+.poster {
+  width: 42px;
+  height: 62px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--surface-3);
+  flex-shrink: 0;
+}
+.media-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.media-title {
+  font-weight: 650;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.media-sub {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-top: 3px;
+  word-break: break-word;
+}
+.media-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.episodes {
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.episode-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 7px 14px 7px 70px;
+  border-top: 1px solid var(--border);
+}
+.episode-row .media-sub {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.release-results {
+  padding: 10px 14px 12px 70px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+}
+.release-summary {
+  font-size: 13px;
+  margin-bottom: 8px;
+}
+.cal-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.cal-row .poster {
+  width: 30px;
+  height: 44px;
+  border-radius: 4px;
+}
+.cal-row .what {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+}
+@media (max-width: 720px) {
+  .media-row {
+    flex-wrap: wrap;
+  }
+  .episode-row {
+    flex-wrap: wrap;
+    padding-left: 14px;
+  }
+  .release-results {
+    padding-left: 14px;
+  }
+}

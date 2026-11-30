@@ -24,13 +24,20 @@ export interface ReleaseCheckConfig {
   nzbPerDay: number;
   /** Megabytes of articles read per release at most. */
   maxMegabytes: number;
+  /** Jellyfin: told about new subtitle files so they show up without a library scan. */
+  jellyfin: ArrConfig;
+  /** Grab a release with Polish subtitles inside for videos that still have none after `replaceAfterDays`. */
+  replaceEnabled: boolean;
+  replaceAfterDays: number;
+  replacePerDay: number;
 }
 
 /** What the browser gets: secrets only as "set". */
-export interface ReleaseCheckSnapshot extends Omit<ReleaseCheckConfig, 'nntp' | 'sonarr' | 'radarr'> {
+export interface ReleaseCheckSnapshot extends Omit<ReleaseCheckConfig, 'nntp' | 'sonarr' | 'radarr' | 'jellyfin'> {
   nntp: Omit<NntpConfig, 'password'> & { passwordSet: boolean };
   sonarr: { url: string; apiKeySet: boolean };
   radarr: { url: string; apiKeySet: boolean };
+  jellyfin: { url: string; apiKeySet: boolean };
 }
 
 export interface ReleaseCheckUpdate {
@@ -44,11 +51,21 @@ export interface ReleaseCheckUpdate {
   maxPerRequest?: number;
   nzbPerDay?: number;
   maxMegabytes?: number;
+  jellyfin?: Partial<ArrConfig>;
+  replaceEnabled?: boolean;
+  replaceAfterDays?: number;
+  replacePerDay?: number;
 }
 
 // [setting key, minimum, maximum, default]
 const NUMBERS: Record<
-  'budgetSeconds' | 'maxPerItem' | 'maxPerRequest' | 'nzbPerDay' | 'maxMegabytes',
+  | 'budgetSeconds'
+  | 'maxPerItem'
+  | 'maxPerRequest'
+  | 'nzbPerDay'
+  | 'maxMegabytes'
+  | 'replaceAfterDays'
+  | 'replacePerDay',
   [string, number, number, number]
 > = {
   budgetSeconds: ['rc_budget_seconds', 5, 90, 80],
@@ -56,6 +73,8 @@ const NUMBERS: Record<
   maxPerRequest: ['rc_max_per_request', 1, 200, 60],
   nzbPerDay: ['rc_nzb_per_day', 1, 5000, 1000],
   maxMegabytes: ['rc_max_mb', 1, 50, 6],
+  replaceAfterDays: ['rc_replace_days', 1, 365, 7],
+  replacePerDay: ['rc_replace_per_day', 1, 50, 3],
 };
 
 const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -95,6 +114,10 @@ export class ReleaseCheckSettings {
       },
       sonarr: { url: this.str('rc_sonarr_url'), apiKey: this.str('rc_sonarr_key') },
       radarr: { url: this.str('rc_radarr_url'), apiKey: this.str('rc_radarr_key') },
+      jellyfin: { url: this.str('rc_jellyfin_url'), apiKey: this.str('rc_jellyfin_key') },
+      replaceEnabled: this.str('rc_replace_enabled') === '1',
+      replaceAfterDays: this.num('replaceAfterDays'),
+      replacePerDay: this.num('replacePerDay'),
       indexers,
       budgetSeconds: this.num('budgetSeconds'),
       maxPerItem: this.num('maxPerItem'),
@@ -112,6 +135,7 @@ export class ReleaseCheckSettings {
       nntp: { ...nntp, passwordSet: password !== '' },
       sonarr: { url: c.sonarr.url, apiKeySet: c.sonarr.apiKey !== '' },
       radarr: { url: c.radarr.url, apiKeySet: c.radarr.apiKey !== '' },
+      jellyfin: { url: c.jellyfin.url, apiKeySet: c.jellyfin.apiKey !== '' },
     };
   }
 
@@ -175,7 +199,10 @@ export class ReleaseCheckSettings {
         set('rc_nntp_connections', String(c));
       }
     }
-    for (const kind of ['sonarr', 'radarr'] as const) {
+    if (update.replaceEnabled !== undefined) {
+      set('rc_replace_enabled', update.replaceEnabled ? '1' : '0');
+    }
+    for (const kind of ['sonarr', 'radarr', 'jellyfin'] as const) {
       const a = update[kind];
       if (!a) {
         continue;

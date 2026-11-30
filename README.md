@@ -314,6 +314,23 @@ volumes:
   - ./data:/app/data # Database and logs stored here
 ```
 
+### Sonarr / Radarr in the library
+
+With the Sonarr/Radarr URL and API key set on the Releases page:
+
+- **Without Polish subtitles** (Subtitles page): one row per film and series, with posters. _Find a release
+  with PL_ asks Sonarr/Radarr to search the indexers for that episode/movie; the release check looks inside the
+  releases even though a file exists, and you pick one to grab (it replaces the file).
+- **Replace when missing** (Releases → Settings, off by default): videos that still have no Polish subtitles after
+  N days get the best release tagged `PLSUBS` grabbed automatically (at most M per day, each video every 14 days).
+  Sonarr/Radarr import it as a custom-format upgrade; the import webhook then checks it again.
+- The subtitle search fills a missing IMDb id (and a film's year) from Sonarr/Radarr. Titles saved by hand and
+  names read from the files always win.
+- **On the calendar** (Overview): episodes and films due in the next 7 days, marked when the service usually
+  carries Polish subtitles.
+- **Jellyfin** (optional URL + API key): told about every new Polish subtitle file, so it shows up without a
+  library scan.
+
 ## Advanced Features
 
 ### Auto-Skip on Repeated Failures

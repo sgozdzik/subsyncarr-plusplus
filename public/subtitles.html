@@ -44,6 +44,18 @@
         <div id="providers" class="provider-list"></div>
       </section>
 
+      <section id="missingSection">
+        <div class="section-header">
+          <h2>Without Polish subtitles</h2>
+          <span class="muted small" id="missingNote"></span>
+        </div>
+        <p class="muted small" style="margin: -6px 0 12px">
+          One row per film and series. When the subtitle sites have nothing, a release with Polish subtitles inside can
+          replace the file: Sonarr/Radarr search the indexers, Subsyncarr++ looks inside each release, and you pick.
+        </p>
+        <div id="missingList" class="media-list"><p class="empty">Loading…</p></div>
+      </section>
+
       <section>
         <div class="library-toolbar">
           <input id="search" type="search" placeholder="Search videos and folders…" />
@@ -144,5 +156,6 @@
 
     <script src="/common.js"></script>
     <script src="/subtitles.js"></script>
+    <script src="/missing.js"></script>
   </body>
 </html>

@@ -50,12 +50,14 @@
   // ------------------------------------------------------------------ data
 
   async function refresh() {
-    const [subs, releases, library, config] = await Promise.allSettled([
+    const [subs, releases, library, config, calendar] = await Promise.allSettled([
       api('/api/subtitles'),
       api('/api/releases'),
       api('/api/library'),
       api('/api/config'),
+      api('/api/arr/calendar?days=7'),
     ]);
+    state.calendar = calendar.status === 'fulfilled' ? calendar.value : null;
     state.subs = subs.status === 'fulfilled' ? subs.value : null;
     state.releases = releases.status === 'fulfilled' ? releases.value : null;
     state.library = library.status === 'fulfilled' ? library.value : null;
@@ -243,6 +245,16 @@
           ${s ? (s.enabled ? line('ok', 'Release check on') : line('warn', 'Release check is off: releases pass through untouched')) : ''}
           ${s ? arrLine('sonarr') + arrLine('radarr') : ''}
           ${s?.nntp?.host ? line(s.nntp.passwordSet ? 'ok' : 'bad', `Usenet ${esc(s.nntp.host)}, ${s.nntp.connections} connections`) : ''}
+          ${
+            s
+              ? s.replaceEnabled
+                ? line(
+                    'ok',
+                    `Still no subtitles after ${s.replaceAfterDays} days: a release with PL is grabbed (max ${s.replacePerDay}/day)`,
+                  )
+                : line('idle', 'Automatic replacement with a PL release is off')
+              : ''
+          }
           ${quiet?.count ? line('idle', `${plural(quiet.count, 'RSS poll')} with nothing wanted, last ${ago(quiet.lastAt)}`) : ''}
         </div>
         <div class="chips"><span class="chip ok">PLSUBS +50</span><span class="chip info">PLSRT +35</span><span class="chip accent">PLPGS +20</span></div>
@@ -293,6 +305,14 @@
           ${auto ? line(auto.enabled ? 'ok' : 'warn', `Every ${auto.intervalHours} h, up to ${auto.maxPerRun} videos per run`) : ''}
           ${lastAutoRun ? line('idle', `Last search run ${ago(lastAutoRun.start_time)}: ${plural(lastAutoRun.total_files, 'video')}`) : ''}
           ${line('idle', 'A subtitle is kept only when its text matches the video')}
+          ${
+            rel?.settings?.jellyfin?.apiKeySet
+              ? line(
+                  'ok',
+                  `Jellyfin is told about new subtitles${rel.jellyfin?.[0] ? `, last ${ago(rel.jellyfin[0].at)}` : ''}`,
+                )
+              : line('idle', 'Jellyfin not connected (it finds new subtitles on its next scan)')
+          }
         </div>
         <div class="chips">${providers}</div>
         <a class="more" href="/subtitles">Subtitles →</a>
@@ -335,6 +355,9 @@
 
     for (const r of rel?.requests || []) {
       const st = r.stats || {};
+      if (/RSS/.test(r.type) && !st.wanted && !st.tagged) {
+        continue; // Idle RSS polls every few minutes; counted in step 1 instead.
+      }
       const chips = [
         `<span class="chip">${plural(st.items || 0, 'release')}</span>`,
         st.wanted ? `<span class="chip">${st.wanted} wanted</span>` : '',
@@ -369,6 +392,22 @@
             ? `Polish subtitles inside <b>${esc(p.label || p.title)}</b>`
             : `Only image Polish subtitles in <b>${esc(p.label || p.title)}</b>`,
         detail: `<span class="mono">${esc(p.title)}</span>${pl ? ` · ${plural(pl, 'PL track')}` : ''}`,
+      });
+    }
+
+    for (const h of rel?.hunts || []) {
+      items.push({
+        at: h.at,
+        kind: 'release',
+        cls: h.outcome === 'grabbed' ? 'release' : h.outcome === 'error' ? 'bad' : '',
+        icon: h.outcome === 'grabbed' ? 'import' : 'search',
+        title:
+          h.outcome === 'grabbed'
+            ? `Grabbed a release with Polish subtitles for <b>${esc(h.label)}</b>`
+            : h.outcome === 'none'
+              ? `No release with Polish subtitles for <b>${esc(h.label)}</b>`
+              : `Replacing <b>${esc(h.label)}</b> failed`,
+        detail: `${h.release ? `<span class="mono">${esc(h.release)}</span> · ` : ''}${esc(h.message || '')} · ${h.how === 'auto' ? 'automatic' : 'by hand'}`,
       });
     }
 
@@ -612,6 +651,26 @@
         .join('') || '<p class="empty">Nothing scheduled.</p>';
   }
 
+  function renderCalendar() {
+    const el = document.getElementById('calendar');
+    const cal = state.calendar;
+    if (!cal) {
+      el.innerHTML = '<p class="empty">Sonarr/Radarr calendar not available.</p>';
+      return;
+    }
+    const rows = cal.entries.slice(0, 12).map(
+      (e) => `<div class="cal-row">
+        <img class="poster" loading="lazy" alt="" src="/api/arr/poster/${e.kind}/${e.itemId}" onerror="this.style.visibility='hidden'">
+        <div class="what"><b>${esc(e.title)}</b><div class="faint small">${esc(e.detail)}${e.network ? ` · ${esc(e.network)}` : ''}</div>
+          ${e.hasFile ? '<span class="chip ok">downloaded</span>' : e.plLikely ? `<span class="chip ok" title="WEB-DLs from ${esc(e.plLikely)} usually carry Polish subtitles">PL likely</span>` : e.kind === 'sonarr' ? '<span class="chip">PL unsure</span>' : ''}</div>
+        <span class="when">${when(e.at)}</span>
+      </div>`,
+    );
+    el.innerHTML =
+      rows.join('') ||
+      `<p class="empty">Nothing airing or released in the next 7 days.${cal.errors?.length ? ` (${esc(cal.errors.join('; '))})` : ''}</p>`;
+  }
+
   function renderSummary() {
     const cov = coverage();
     if (!cov.total) {
@@ -633,6 +692,7 @@
     renderFeed();
     renderAttention();
     renderUpcoming();
+    renderCalendar();
   }
 
   document.getElementById('feedFilters').addEventListener('click', (e) => {
