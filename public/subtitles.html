@@ -44,6 +44,19 @@
         <div id="providers" class="provider-list"></div>
       </section>
 
+      <section id="reviewSection">
+        <div class="section-header">
+          <h2>Needs review</h2>
+          <span class="muted small" id="reviewNote"></span>
+        </div>
+        <p class="muted small" style="margin: -6px 0 12px">
+          Subtitles found by a search that match their video below 90%: they may be made for another cut or drift in
+          places. Try other subtitles (the current ones stay unless others match better), mark them as fine, or replace
+          the file with a release that has Polish subtitles inside.
+        </p>
+        <div id="reviewList" class="media-list"><p class="empty">Loading…</p></div>
+      </section>
+
       <section id="missingSection">
         <div class="section-header">
           <h2>Without Polish subtitles</h2>
@@ -157,5 +170,6 @@
     <script src="/common.js"></script>
     <script src="/subtitles.js"></script>
     <script src="/missing.js"></script>
+    <script src="/review.js"></script>
   </body>
 </html>

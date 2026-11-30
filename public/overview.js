@@ -592,6 +592,21 @@
         sub: `${names.join(', ')}${cov.notFound > names.length ? '…' : ''}${next ? ` · next retry ${when(next)}` : ''} · <a href="/subtitles">Subtitles</a>`,
       });
     }
+    const weak = (state.subs?.videos || [])
+      .filter((v) => v.review === 'weak')
+      .sort((a, b) => a.state.best_confidence - b.state.best_confidence);
+    if (weak.length) {
+      items.push({
+        level: 'warn',
+        title: `${plural(weak.length, 'subtitle')} matching the video weakly`,
+        sub: `${weak
+          .slice(0, 3)
+          .map((v) => `${esc(videoLabel(v))} (${Math.round(v.state.best_confidence * 100)}%)`)
+          .join(
+            ', ',
+          )}${weak.length > 3 ? '…' : ''} · may be for another cut or drift · <a href="/subtitles#reviewSection">Review</a>`,
+      });
+    }
     if (sync.failed) {
       items.push({
         level: 'warn',

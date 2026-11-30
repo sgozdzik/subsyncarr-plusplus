@@ -34,6 +34,11 @@ export interface SubtitleSearchItem {
   candidates?: Candidate[];
   /** Search even if the video has an embedded track in the language (picked by hand). */
   ignoreEmbedded?: boolean;
+  /**
+   * Look for better subtitles than the ones saved (a weak match): keep them unless another candidate
+   * matches the video better than `below`; `current` is not checked again.
+   */
+  improve?: { below: number; current: string | null };
 }
 
 export interface Candidate {
@@ -63,7 +68,13 @@ export interface SubtitleVideoView extends LibraryVideo {
   rejected: number;
   /** When the automatic search will look at this video (if it is on and the video still needs subtitles). */
   autoAt: number | null;
+  /** Subtitles we found that match the video weakly: 'weak' to check, 'ok' when marked as fine. */
+  review: 'weak' | 'ok' | null;
 }
+
+/** Found subtitles matching the video below this are listed for review (the finder stops searching at 90%). */
+export const REVIEW_BELOW = 0.9;
+const REVIEW_OK_KEY = 'subs_review_ok';
 
 /** Wait before searching again: often while a video is new (subtitles appear within days), rarely later. */
 export function nextSearchTime(now: number, firstSeen: number, mtime: number, intervalHours: number): number {
@@ -262,6 +273,7 @@ export class SubtitleSearchService {
       }
     }
     const titles = new Map(this.db.getSubtitleTitles().map((t) => [t.title_key, t]));
+    const reviewOk = this.reviewOk();
     const videos: SubtitleVideoView[] = snapshot.videos.map((video) => {
       const { guess, query } = this.queryFor(video.path, snapshot.roots, undefined, titles);
       const state = states.get(video.path);
@@ -272,6 +284,7 @@ export class SubtitleSearchService {
         state: state ?? null,
         rejected: rejected.get(video.path) ?? 0,
         autoAt: this.autoAt(video, state),
+        review: this.reviewState(state, reviewOk),
       };
     });
     return {
@@ -284,6 +297,66 @@ export class SubtitleSearchService {
       auto: this.autoInfo(snapshot, states),
       providers: this.providerStatus(),
     };
+  }
+
+  // ---------------------------------------------------------------- weak matches
+
+  private reviewOk(): Record<string, string> {
+    try {
+      return JSON.parse(this.db.getSetting(REVIEW_OK_KEY) || '{}') as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
+  private reviewState(state: SubtitleSearchState | undefined, ok: Record<string, string>): 'weak' | 'ok' | null {
+    if (
+      !state ||
+      state.status !== 'found' ||
+      state.best_confidence == null ||
+      state.best_confidence >= REVIEW_BELOW ||
+      !state.subtitle_path ||
+      !existsSync(state.subtitle_path)
+    ) {
+      return null;
+    }
+    return ok[state.video_path] && ok[state.video_path] === state.candidate_key ? 'ok' : 'weak';
+  }
+
+  /** "Looks good" (or undo): remembered for the subtitles saved now; others found later are reviewed again. */
+  setReviewed(videoArg: unknown, ok: boolean): void {
+    const video = this.checkVideo(videoArg);
+    const state = this.db.getSubtitleSearchState(video);
+    const map = this.reviewOk();
+    if (ok && state?.candidate_key) {
+      map[video] = state.candidate_key;
+    } else {
+      delete map[video];
+    }
+    this.db.setSetting(REVIEW_OK_KEY, JSON.stringify(map));
+  }
+
+  /** Searches again for subtitles matching better than the saved ones; those stay unless one does. */
+  async queueImprove(videoArg: unknown): Promise<SubmitResult & { count: number }> {
+    const video = this.checkVideo(videoArg);
+    const state = this.db.getSubtitleSearchState(video);
+    if (!state || state.status !== 'found' || state.best_confidence == null) {
+      throw new Error('Only subtitles found by a search (with a match score) can be improved');
+    }
+    if (!this.coordinator) {
+      throw new Error('Not ready');
+    }
+    const roots = (await this.library.get()).roots;
+    const item: SubtitleSearchItem = {
+      video,
+      target: this.targetPath(video),
+      query: this.queryFor(video, roots).query,
+      ignoreEmbedded: true,
+      improve: { below: state.best_confidence, current: state.candidate_key },
+    };
+    // force: the sync engines re-create their results from the new subtitles.
+    const result = await this.coordinator.submit({ source: 'subtitles', videos: [item], force: true });
+    return { ...result, count: 1 };
   }
 
   providerStatus() {
@@ -571,9 +644,14 @@ export class SubtitleSearchService {
       '--max-candidates',
       String(s.candidates.value),
       '--accept-confidence',
-      String(s.minConfidence.value / 100),
+      String(
+        item.improve
+          ? Math.min(1, Math.max(s.minConfidence.value / 100, item.improve.below + 0.01))
+          : s.minConfidence.value / 100,
+      ),
       ...queryArgs(item.query),
     ];
+    if (item.improve) args.push('--replace');
     let candidatesFile: string | null = null;
     if (item.candidates && item.candidates.length > 0) {
       const dir = join(process.env.CLAUDESYNCHRO_DATA_DIR || '/app/data/claudesynchro', 'subsearch');
@@ -583,6 +661,7 @@ export class SubtitleSearchService {
       args.push('--candidates-file', candidatesFile);
     } else {
       const rejected = this.db.getRejectedCandidates(item.video).map((r) => r.candidate_key);
+      if (item.improve?.current) rejected.push(item.improve.current);
       if (rejected.length > 0) args.push('--exclude', rejected.join(','));
     }
     if (item.ignoreEmbedded) args.push('--ignore-embedded');
@@ -636,6 +715,16 @@ export class SubtitleSearchService {
       this.db.addRejectedCandidates(item.video, rejected);
     }
     const tried = json.tried?.length ? ` (${json.tried.length} checked)` : '';
+    if (item.improve && json.status !== 'found') {
+      // The saved subtitles stay; only say what the new search saw.
+      const kept = `kept the current ones (${Math.round(item.improve.below * 100)}%)`;
+      const message = ['not_found', 'no_candidates', 'no_reference'].includes(json.status)
+        ? `No better subtitles: ${json.message}; ${kept}`
+        : `Looking for better subtitles failed: ${json.message}; ${kept}`;
+      this.db.updateSubtitleSearchState(item.video, { last_search: now, last_message: message });
+      const ok = !['error', 'setup_error'].includes(json.status);
+      return { success: ok, skipped: ok, message: `${message}${tried}`, stderr: ok ? undefined : stderr };
+    }
     switch (json.status) {
       case 'found':
         this.db.updateSubtitleSearchState(item.video, {

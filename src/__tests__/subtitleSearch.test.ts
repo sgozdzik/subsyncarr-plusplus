@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { setEngineOverride } from '../engines';
+import * as helpers from '../helpers';
 import { Library } from '../library';
 import { guessMedia, isExtraVideo } from '../mediaInfo';
 import { StateManager } from '../stateManager';
@@ -251,5 +252,69 @@ describe('videos without subtitles', () => {
 
     service.reset(video);
     expect(db.getRejectedCandidates(video)).toEqual([]);
+  });
+  it('lists weak matches for review and looks for better ones without losing the current subtitles', async () => {
+    await library.get();
+    const video = join(root, 'Show (2020)', 'Season 01', 'Show - S01E01.mkv');
+    const db = state.getDatabase();
+    db.ensureSubtitleSearchStates([video]);
+    db.updateSubtitleSearchState(video, {
+      status: 'found',
+      subtitle_path: video.replace(/\.mkv$/, '.pl.srt'),
+      candidate_key: 'napisy24:1',
+      best_confidence: 0.69,
+      last_message: 'napisy24 X · confidence 69% · ref: embedded track #2 (en) · 17 cut(s)',
+    });
+    const review = async () => (await service.listVideos()).videos.find((v) => v.path === video)!.review;
+    expect(await review()).toBe('weak');
+    service.setReviewed(video, true);
+    expect(await review()).toBe('ok');
+    service.setReviewed(video, false);
+    expect(await review()).toBe('weak');
+
+    const item = {
+      video,
+      target: video.replace(/\.mkv$/, '.pl.srt'),
+      query: { title: 'Show', year: 2020, season: 1, episode: 1, imdbId: null },
+      ignoreEmbedded: true,
+      improve: { below: 0.69, current: 'napisy24:1' },
+    };
+    const answer = (json: object) =>
+      jest.spyOn(helpers, 'runProcess').mockResolvedValueOnce({
+        code: 0,
+        stdout: JSON.stringify(json),
+        stderr: '',
+        timedOut: false,
+        cancelled: false,
+      });
+    const run = answer({
+      status: 'not_found',
+      message: 'No candidate matched the video (best 50% opensubtitles:9, minimum 70%)',
+      tried: [{ key: 'opensubtitles:9', status: 'rejected', confidence: 0.5 }],
+    });
+    const none = await service.findForRun(item, { timeoutMs: 1000 });
+    const args = run.mock.calls[0][1];
+    expect(args).toContain('--replace');
+    expect(args[args.indexOf('--accept-confidence') + 1]).toBe('0.7');
+    expect(args[args.indexOf('--exclude') + 1].split(',')).toContain('napisy24:1');
+    expect(none).toMatchObject({ success: true, skipped: true });
+    let st = db.getSubtitleSearchState(video)!;
+    expect(st).toMatchObject({ status: 'found', best_confidence: 0.69, candidate_key: 'napisy24:1' });
+    expect(st.last_message).toMatch(/^No better subtitles: .*kept the current ones \(69%\)/);
+    expect(await review()).toBe('weak');
+
+    answer({
+      status: 'found',
+      message: 'napisy24 Y · confidence 95%',
+      output: item.target,
+      confidence: 0.95,
+      chosen: { provider: 'napisy24', id: '2', releases: ['Y'] },
+      tried: [{ key: 'napisy24:2', status: 'chosen', confidence: 0.95 }],
+    });
+    expect(await service.findForRun(item, { timeoutMs: 1000 })).toMatchObject({ success: true });
+    st = db.getSubtitleSearchState(video)!;
+    expect(st).toMatchObject({ status: 'found', best_confidence: 0.95, candidate_key: 'napisy24:2' });
+    expect(await review()).toBeNull();
+    jest.restoreAllMocks();
   });
 });

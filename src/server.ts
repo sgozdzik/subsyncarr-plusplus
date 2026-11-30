@@ -438,6 +438,22 @@ export class SubsyncarrPlusServer {
       }),
     );
     this.app.post(
+      '/api/subtitles/review',
+      handle((req) => {
+        this.subtitleSearch.setReviewed(body(req).video, body(req).ok !== false);
+        return { success: true };
+      }),
+    );
+    this.app.post(
+      '/api/subtitles/improve',
+      handle((req) => {
+        console.log(
+          `[${new Date().toISOString()}] POST /api/subtitles/improve ${String(body(req).video).split('/').pop()}`,
+        );
+        return this.subtitleSearch.queueImprove(body(req).video);
+      }),
+    );
+    this.app.post(
       '/api/subtitles/reset',
       handle((req) => {
         this.subtitleSearch.reset(body(req).video);

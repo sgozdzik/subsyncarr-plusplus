@@ -264,5 +264,8 @@
     }
   });
 
+  // The "Needs review" list (review.js) uses the same release search.
+  window.Missing = { runFind };
+
   load();
 })();

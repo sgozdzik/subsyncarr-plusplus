@@ -30,10 +30,10 @@
           Sonarr and Radarr search the indexer through Subsyncarr++. For releases they would want (monitored, missing,
           allowed quality) the start of the video is read from Usenet (the NZB and 1–3 articles, about 1–3 MB) and its
           subtitle tracks are listed. Releases with a full Polish text track get <code>PLSUBS</code> in the title, with
-          only picture subtitles (PGS/VobSub) <code>PLPGS</code>. Releases without a Polish text track but with full text
-          subtitles in another language get <code>TXTSUBS</code>: downloaded Polish subtitles are synced against those,
-          so no speech recognition is needed. Custom formats in Sonarr/Radarr score the tags. Anything
-          that goes wrong passes the indexer's answer through unchanged.
+          only picture subtitles (PGS/VobSub) <code>PLPGS</code>. Releases without a Polish text track but with full
+          text subtitles in another language get <code>TXTSUBS</code>: downloaded Polish subtitles are synced against
+          those, so no speech recognition is needed. Custom formats in Sonarr/Radarr score the tags. Anything that goes
+          wrong passes the indexer's answer through unchanged.
         </p>
         <p class="small">
           Indexer URL in Sonarr/Radarr (Newznab, API path <code>/api</code>, the indexer's own API key; the containers
@@ -235,7 +235,7 @@
             <div>
               <label class="checkbox"
                 ><input type="checkbox" id="replaceEnabled" /> Grab a release with Polish subtitles inside for videos
-                that still have none</label
+                that still have none, then for those whose subtitles match weakly (below 90%, not marked as fine)</label
               >
               <div class="form-row" style="margin-top: 6px">
                 <span>after <input type="number" id="replaceDays" min="1" max="365" /> days without subtitles,</span>

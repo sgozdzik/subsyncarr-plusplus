@@ -83,17 +83,21 @@ async function main() {
     replacing = true;
     try {
       const { videos } = await subtitleSearch.listVideos();
-      const missing = videos
-        .filter((v) => v.target === 'no' && v.state?.status === 'not-found' && !v.state.ignored)
-        .sort((a, b) => (a.state?.first_seen ?? 0) - (b.state?.first_seen ?? 0))
-        .map((v) => {
-          const g = v.guess;
-          const label =
-            g.season != null && g.episode != null
-              ? `${g.title} S${String(g.season).padStart(2, '0')}E${String(g.episode).padStart(2, '0')}`
-              : `${g.title}${g.year ? ` (${g.year})` : ''}`;
-          return { path: v.path, label, since: v.state?.first_seen ?? Date.now() };
-        });
+      // Videos without Polish subtitles first, then those whose subtitles match the video weakly
+      // (not marked as fine): a release with Polish subtitles inside is better than both.
+      const byAge = (a: (typeof videos)[number], b: (typeof videos)[number]) =>
+        (a.state?.first_seen ?? 0) - (b.state?.first_seen ?? 0);
+      const missing = [
+        ...videos.filter((v) => v.target === 'no' && v.state?.status === 'not-found' && !v.state.ignored).sort(byAge),
+        ...videos.filter((v) => v.review === 'weak' && !v.state?.ignored).sort(byAge),
+      ].map((v) => {
+        const g = v.guess;
+        const label =
+          g.season != null && g.episode != null
+            ? `${g.title} S${String(g.season).padStart(2, '0')}E${String(g.episode).padStart(2, '0')}`
+            : `${g.title}${g.year ? ` (${g.year})` : ''}`;
+        return { path: v.path, label, since: v.state?.first_seen ?? Date.now() };
+      });
       await arrLibrary.autoReplace(missing, { afterDays: config.replaceAfterDays, perDay: config.replacePerDay });
     } catch (error) {
       console.log(
