@@ -117,12 +117,18 @@ def parse_movie_results(page: str, query: Query) -> list[Candidate]:
 
 
 def title_variants(title: str) -> list[str]:
-    """The title as given, then without a year / country suffix and without a leading article."""
+    """The title as given, then without a year / country suffix, without a leading article, and the
+    main title alone ("Birdman or (The Unexpected Virtue of Ignorance)" -> "Birdman"; the site's
+    firewall answers 403 to a bracket in the middle, and its search wants the short title anyway)."""
     variants = [title.strip()]
     plain = re.sub(r"\s*[\(\[][^)\]]*[\)\]]\s*$", "", title).strip()
+    plain = re.sub(r"\s+(or|aka)$", "", plain, flags=re.IGNORECASE)
     variants.append(plain)
     variants.append(re.sub(r"^(the|a|an)\s+", "", plain, flags=re.IGNORECASE))
     variants.append(plain.replace("&", "and"))
+    head = re.split(r"\s+or\s+[\(\[]|\s*[\(\[]|:\s|\s+-\s+", title.strip(), maxsplit=1)[0].strip()
+    if len(head) >= 3:
+        variants.append(head)
     return [v for v in dict.fromkeys(variants) if v]
 
 
@@ -139,10 +145,20 @@ class Napisy24:
     def search(self, query: Query) -> list[Candidate]:
         if not query.title:
             return []
+        # A variant the site refuses (HTTP 403 from its firewall) must not stop the others.
+        first_error: ProviderError | None = None
+        answered = False
         for title in title_variants(query.title):
-            found = self._search_series(title, query) if query.is_episode else self._search_movie(title, query)
+            try:
+                found = self._search_series(title, query) if query.is_episode else self._search_movie(title, query)
+            except ProviderError as err:
+                first_error = first_error or err
+                continue
+            answered = True
             if found:
                 return found
+        if first_error and not answered:
+            raise first_error
         return []
 
     def _search_series(self, title: str, query: Query) -> list[Candidate]:

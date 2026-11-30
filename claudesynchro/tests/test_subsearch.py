@@ -89,6 +89,10 @@ def test_napisy24_movie_results_filter_imdb_and_language():
 def test_title_variants():
     assert title_variants("The Office (US)") == ["The Office (US)", "The Office", "Office"]
     assert title_variants("Law & Order") == ["Law & Order", "Law and Order"]
+    assert title_variants("Birdman or (The Unexpected Virtue of Ignorance)")[-1] == "Birdman"
+    assert title_variants("Mission: Impossible - Fallout")[-1] == "Mission"
+    assert "Star Wars" in title_variants("Star Wars: Andor")
+
 
 
 def test_opensubtitles_results():
@@ -302,3 +306,31 @@ def test_candidate_roundtrip():
     d = json.loads(json.dumps(c.to_dict()))
     assert d["key"] == "napisy24:1"
     assert Candidate.from_dict(d) == c
+
+
+def test_napisy24_tries_the_next_title_when_the_site_refuses_one(tmp_path):
+    from claudesynchro.subsearch.models import Candidate, ProviderError, Query
+    from claudesynchro.subsearch.napisy24 import Napisy24
+
+    class Site(Napisy24):
+        asked: list[str] = []
+
+        def _search_movie(self, title, query):
+            self.asked.append(title)
+            if "(" in title:
+                raise ProviderError("napisy24 search failed: HTTP 403")
+            return [Candidate(provider="napisy24", id="1", title=title)]
+
+    site = Site("", "", tmp_path)
+    found = site.search(Query(title="Birdman or (The Unexpected Virtue of Ignorance)", language="pl"))
+    assert [c.title for c in found] == ["Birdman"]
+    assert site.asked == ["Birdman or (The Unexpected Virtue of Ignorance)", "Birdman"]
+
+    class Down(Napisy24):
+        def _search_movie(self, title, query):
+            raise ProviderError("napisy24 search failed: HTTP 503")
+
+    import pytest
+
+    with pytest.raises(ProviderError):
+        Down("", "", tmp_path).search(Query(title="Birdman", language="pl"))
