@@ -94,18 +94,24 @@
       .map(([name, n]) => `${escapeHtml(name)} ${n}/${data.settings.nzbPerDay}`)
       .join(', ');
     $('statsLine').innerHTML =
-      `Last 7 days: <strong>${c.pl || 0}</strong> with PL subtitles, ${c['pl-image'] || 0} PL pictures only, ` +
-      `${c['no-pl'] || 0} without, ${c.unknown || 0} unknown, ${c.error || 0} errors` +
-      (nzb ? ` · NZB downloads today: ${nzb}` : '');
+      `<span class="eyebrow">Last 7 days</span> ` +
+      `<span class="chip ok">${c.pl || 0} with PL text</span> <span class="chip accent">${c['pl-image'] || 0} PL pictures only</span> ` +
+      `<span class="chip">${c['no-pl'] || 0} without PL</span> <span class="chip warn">${c.unknown || 0} unreadable</span>` +
+      (c.error ? ` <span class="chip bad">${c.error} errors</span>` : '') +
+      (nzb ? ` <span class="faint">· NZBs today: ${nzb}</span>` : '');
+    const quiet = data.quietPolls;
+    $('quietPolls').textContent = quiet?.count
+      ? `plus ${quiet.count} RSS polls with nothing wanted (last ${formatDateTime(quiet.lastAt)}) since ${formatDateTime(quiet.since)}`
+      : '';
     $('requestRows').innerHTML =
       data.requests
         .map(
           (
             r,
-          ) => `<tr><td class="nowrap">${formatDateTime(r.at)}</td><td>${escapeHtml(r.arr)}/${escapeHtml(r.indexer)}</td>
+          ) => `<tr><td class="nowrap">${formatDateTime(r.at)}</td><td class="nowrap">${r.arr === 'radarr' ? 'Radarr' : 'Sonarr'} <span class="faint">· ${escapeHtml(r.indexer)}</span></td>
           <td>${escapeHtml(r.type)}</td><td>${r.stats.items}</td><td>${r.stats.wanted}</td>
           <td>${r.stats.probed}${r.stats.pending ? ` (+${r.stats.pending} running)` : ''}</td><td>${r.stats.cached}</td>
-          <td>${r.stats.tagged}${r.stats.srt ? ` (${r.stats.srt} PLSRT)` : ''}</td><td>${formatDuration(r.ms)}</td></tr>`,
+          <td>${r.stats.tagged ? `<span class="chip ok">${r.stats.tagged}</span>` : '0'}${r.stats.srt ? ` <span class="chip info">${r.stats.srt} PLSRT</span>` : ''}</td><td>${formatDuration(r.ms)}</td></tr>`,
         )
         .join('') || '<tr><td colspan="9" class="muted">No searches since the last restart.</td></tr>';
     $('lookupRows').innerHTML =
@@ -129,8 +135,11 @@
             .join('')}</td></tr>`,
         )
         .join('') || '<tr><td colspan="4" class="muted">No imports since the last restart.</td></tr>';
+    const shown = showAllProbes ? data.recent : data.recent.slice(0, 25);
+    $('probeMore').classList.toggle('hidden', showAllProbes || data.recent.length <= 25);
+    $('probeMore').textContent = `Show all ${data.recent.length}`;
     $('probeRows').innerHTML =
-      data.recent
+      shown
         .map((p) => {
           const [label, cls] = VERDICT[p.verdict] || [p.verdict, ''];
           const tracks = p.tracks.length
@@ -142,13 +151,15 @@
               [p.arr, p.indexer, p.label].filter(Boolean).join(' · '),
             )}</div></td>
             <td class="small">${escapeHtml(p.source || '')}${tracks ? `: ${escapeHtml(tracks)}` : ''}
-              <div class="muted">${escapeHtml(p.message || '')}${p.bytes ? ` · ${formatBytes(p.bytes)}` : ''}${
+              <div class="muted clamp" title="${escapeHtml(p.message || '')}">${escapeHtml(p.message || '')}${p.bytes ? ` · ${formatBytes(p.bytes)}` : ''}${
                 p.duration_ms ? ` · ${formatDuration(p.duration_ms)}` : ''
               }</div></td>
             <td><button type="button" class="btn btn-secondary btn-sm" data-key="${escapeHtml(p.key)}" title="Check again next time">↻</button></td></tr>`;
         })
         .join('') || '<tr><td colspan="5" class="muted">Nothing checked yet.</td></tr>';
   }
+
+  let showAllProbes = false;
 
   async function load(withSettings) {
     try {
@@ -196,6 +207,7 @@
           body: { link: $('probeLink').value.trim() },
         });
         out.textContent = JSON.stringify(result, null, 2);
+        out.className = 'logs-content';
       } catch (error) {
         out.textContent = `✗ ${error.message}`;
       }
@@ -206,6 +218,10 @@
       await api('/api/releases/forget', { method: 'POST', body: { key } });
       toast('Will be checked again the next time it shows up', 'success');
       load(false);
+    });
+    $('probeMore').addEventListener('click', () => {
+      showAllProbes = true;
+      renderOverview(loaded);
     });
     $('forgetAll').addEventListener('click', async () => {
       if (!confirm('Forget all checked releases? They will be checked again when they show up.')) return;

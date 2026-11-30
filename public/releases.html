@@ -6,19 +6,21 @@
     <title>Releases · Subsyncarr++</title>
     <link
       rel="icon"
-      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧬</text></svg>"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%229%22 fill=%22%238390ff%22/><rect x=%227%22 y=%2217%22 width=%2218%22 height=%223%22 rx=%221.5%22 fill=%22%230d0f14%22/><rect x=%2210%22 y=%2222%22 width=%2212%22 height=%223%22 rx=%221.5%22 fill=%22%230d0f14%22 opacity=%22.6%22/></svg>"
     />
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
+  <body class="shell">
     <div class="container">
       <header>
         <div class="header-top">
           <div>
-            <h1>🧬 Subsyncarr++</h1>
-            <p class="subtitle">Releases: prefer Usenet releases that have Polish subtitles inside</p>
+            <h1>Releases</h1>
+            <p class="subtitle">
+              Sonarr and Radarr search through Subsyncarr++. Releases with Polish subtitles inside get a tag and a
+              higher score, so they win.
+            </p>
           </div>
-          <nav id="mainNav" class="main-nav"></nav>
         </div>
       </header>
 
@@ -36,12 +38,117 @@
           must share a Docker network with Subsyncarr++):
           <code id="proxyExample">http://subsyncarr:3000/indexer/sonarr/&lt;name&gt;</code>
         </p>
-        <div id="statsLine" class="small"></div>
+        <div id="statsLine" class="legend" style="margin-top: 12px; align-items: center; gap: 6px"></div>
+      </section>
+
+      <section>
+        <div class="section-header">
+          <h2>Checked releases</h2>
+          <button type="button" id="forgetAll" class="btn btn-secondary btn-sm">Forget all</button>
+        </div>
+        <div class="table-wrap">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Result</th>
+                <th>Release</th>
+                <th>Details</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="probeRows"></tbody>
+          </table>
+        </div>
+        <div class="feed-more">
+          <button type="button" id="probeMore" class="btn btn-ghost btn-sm hidden">Show all</button>
+        </div>
+      </section>
+      <section>
+        <div class="section-header">
+          <h2>Recent searches</h2>
+          <span class="muted small" id="quietPolls"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>From</th>
+                <th>Request</th>
+                <th>Releases</th>
+                <th>Wanted</th>
+                <th>Checked</th>
+                <th>Known</th>
+                <th>Tagged</th>
+                <th>Took</th>
+              </tr>
+            </thead>
+            <tbody id="requestRows"></tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <div class="section-header">
+          <h2>Subtitle sites</h2>
+        </div>
+        <p class="muted small">
+          When no release of an episode/movie has Polish subtitles inside, napisy24 and OpenSubtitles.com are asked once
+          (remembered 1 h for new episodes, a day otherwise). Releases matching a version the Polish subtitles were made
+          for get <code>PLSRT</code>: the same release, else the same group, else the same source and service.
+        </p>
+        <div class="table-wrap">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Episode / movie</th>
+                <th>Polish subtitles</th>
+                <th>Made for</th>
+              </tr>
+            </thead>
+            <tbody id="lookupRows"></tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <div class="section-header">
+          <h2>Imports from Sonarr/Radarr</h2>
+        </div>
+        <p class="muted small">
+          Sonarr/Radarr → Settings → Connect → Webhook, triggers <em>On Import</em> and <em>On Upgrade</em>, URL
+          <code>http://subsyncarr:3000/api/hooks/arr</code>, method POST. Each imported video without Polish subtitles
+          (inside the file or next to it) is searched for subtitles right away, then synced.
+        </p>
+        <div class="table-wrap">
+          <table class="details-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>From</th>
+                <th>Import</th>
+                <th>Files</th>
+              </tr>
+            </thead>
+            <tbody id="importRows"></tbody>
+          </table>
+        </div>
+      </section>
+      <section>
+        <h2>Check an NZB</h2>
+        <div class="secret-row">
+          <input type="text" id="probeLink" class="wide-input" placeholder="NZB link (https://…)" />
+          <button type="button" id="probeButton" class="btn btn-secondary btn-sm">Check</button>
+        </div>
+        <pre id="probeResult" class="small hidden"></pre>
       </section>
 
       <form id="releaseForm">
         <section>
           <h2>Settings</h2>
+          <p class="muted small" style="margin: -8px 0 14px">
+            Saved for both Sonarr and Radarr. Keys and passwords are kept on the server and never shown again.
+          </p>
           <div class="form-grid">
             <label for="rcEnabled">Checking</label>
             <div>
@@ -123,100 +230,6 @@
           <button type="submit" class="btn btn-primary">Save settings</button>
         </div>
       </form>
-
-      <section>
-        <h2>Check an NZB</h2>
-        <div class="secret-row">
-          <input type="text" id="probeLink" class="wide-input" placeholder="NZB link (https://…)" />
-          <button type="button" id="probeButton" class="btn btn-secondary btn-sm">Check</button>
-        </div>
-        <pre id="probeResult" class="small hidden"></pre>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <h2>Recent searches</h2>
-        </div>
-        <table class="details-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>From</th>
-              <th>Request</th>
-              <th>Releases</th>
-              <th>Wanted</th>
-              <th>Checked</th>
-              <th>Known</th>
-              <th>Tagged</th>
-              <th>Took</th>
-            </tr>
-          </thead>
-          <tbody id="requestRows"></tbody>
-        </table>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <h2>Subtitle sites</h2>
-        </div>
-        <p class="muted small">
-          When no release of an episode/movie has Polish subtitles inside, napisy24 and OpenSubtitles.com are asked once
-          (remembered 1 h for new episodes, a day otherwise). Releases matching a version the Polish subtitles were made
-          for get <code>PLSRT</code>: the same release, else the same group, else the same source and service.
-        </p>
-        <table class="details-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Episode / movie</th>
-              <th>Polish subtitles</th>
-              <th>Made for</th>
-            </tr>
-          </thead>
-          <tbody id="lookupRows"></tbody>
-        </table>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <h2>Imports from Sonarr/Radarr</h2>
-        </div>
-        <p class="muted small">
-          Sonarr/Radarr → Settings → Connect → Webhook, triggers <em>On Import</em> and <em>On Upgrade</em>, URL
-          <code>http://subsyncarr:3000/api/hooks/arr</code>, method POST. Each imported video without Polish subtitles
-          (inside the file or next to it) is searched for subtitles right away, then synced.
-        </p>
-        <table class="details-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>From</th>
-              <th>Import</th>
-              <th>Files</th>
-            </tr>
-          </thead>
-          <tbody id="importRows"></tbody>
-        </table>
-      </section>
-
-      <section>
-        <div class="section-header">
-          <h2>Checked releases</h2>
-          <button type="button" id="forgetAll" class="btn btn-secondary btn-sm">Forget all</button>
-        </div>
-        <table class="details-table">
-          <thead>
-            <tr>
-              <th>Time</th>
-              <th>Result</th>
-              <th>Release</th>
-              <th>Details</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="probeRows"></tbody>
-        </table>
-      </section>
     </div>
 
     <script src="/common.js"></script>

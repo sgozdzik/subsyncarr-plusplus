@@ -8,7 +8,6 @@ class SubsyncarrPlusClient {
     this.initWebSocket();
     this.setupEventHandlers();
     this.fetchInitialState();
-    this.fetchConfigStatus();
   }
 
   initWebSocket() {
@@ -50,6 +49,7 @@ class SubsyncarrPlusClient {
         this.state.isRunning = false;
         this.render();
         this.fetchHistory();
+        window.Overview?.refresh();
         break;
       case 'run:cancelled':
         this.state.currentRun = msg.data;
@@ -111,89 +111,6 @@ class SubsyncarrPlusClient {
     );
 
     this.renderHistory(historyWithStats);
-  }
-
-  async fetchConfigStatus() {
-    try {
-      const response = await fetch('/api/config');
-      const config = await response.json();
-      this.renderConfigStatus(config);
-    } catch (error) {
-      console.error('Failed to fetch config status:', error);
-      this.renderConfigStatus({ isConfigured: false, paths: [], excludePaths: [] });
-    }
-  }
-
-  renderConfigStatus(config) {
-    // Render path status
-    const light = document.getElementById('statusLight');
-    const label = document.getElementById('statusLabel');
-    const paths = document.getElementById('statusPaths');
-
-    if (config.isConfigured) {
-      light.className = 'status-light active';
-      label.textContent = 'Watching Folders';
-      const pathsList = config.paths.join(', ');
-      paths.textContent = pathsList;
-      paths.title = pathsList; // Show full path on hover
-    } else {
-      light.className = 'status-light inactive';
-      label.textContent = 'No Paths Configured';
-      paths.textContent = 'Using default: /scan_dir';
-    }
-
-    // Render schedule status
-    this.renderScheduleStatus(config.schedule);
-  }
-
-  renderScheduleStatus(schedule) {
-    const scheduleLabel = document.getElementById('scheduleLabel');
-    const scheduleTime = document.getElementById('scheduleTime');
-
-    if (schedule && schedule.enabled) {
-      scheduleLabel.textContent = 'Next Scheduled Scan';
-
-      if (schedule.nextRun) {
-        const nextRunDate = new Date(schedule.nextRun);
-        const now = new Date();
-        const diff = nextRunDate - now;
-
-        // Format time until next run
-        const timeUntil = this.formatTimeUntil(diff);
-        scheduleTime.textContent = `${window.UI.formatDateTime(nextRunDate)} (${timeUntil})`;
-        scheduleTime.title = `Schedule: ${schedule.description}`;
-
-        // Update countdown every minute
-        if (this.scheduleUpdateTimer) {
-          clearInterval(this.scheduleUpdateTimer);
-        }
-        this.scheduleUpdateTimer = setInterval(() => {
-          this.fetchConfigStatus();
-        }, 60000); // Update every minute
-      } else {
-        scheduleTime.textContent = schedule.description || schedule.cron;
-      }
-    } else {
-      scheduleLabel.textContent = 'Auto-Scan Disabled';
-      scheduleTime.textContent = 'Manual runs only';
-    }
-  }
-
-  formatTimeUntil(milliseconds) {
-    const seconds = Math.floor(milliseconds / 1000);
-    const minutes = Math.floor(seconds / 60);
-    const hours = Math.floor(minutes / 60);
-    const days = Math.floor(hours / 24);
-
-    if (days > 0) {
-      return `in ${days} day${days > 1 ? 's' : ''}`;
-    } else if (hours > 0) {
-      return `in ${hours} hour${hours > 1 ? 's' : ''}`;
-    } else if (minutes > 0) {
-      return `in ${minutes} minute${minutes > 1 ? 's' : ''}`;
-    } else {
-      return 'very soon';
-    }
   }
 
   setupEventHandlers() {
@@ -434,6 +351,9 @@ class SubsyncarrPlusClient {
     document.getElementById('progressFill').style.width = `${percent}%`;
     document.getElementById('progressText').textContent =
       `${currentRun.completed} / ${currentRun.total_files} files (${Math.round(percent)}%)`;
+    const source = window.UI.RUN_SOURCES[currentRun.source] || 'manual';
+    document.getElementById('currentRunNote').textContent =
+      `${source} run · started ${window.UI.formatRelative(currentRun.start_time)}`;
   }
 
   renderFiles() {
@@ -477,7 +397,7 @@ class SubsyncarrPlusClient {
       .join('');
 
     document.getElementById('completedList').innerHTML =
-      completedHtml || '<p class="no-data">No completed files yet</p>';
+      completedHtml || '<p class="empty">Nothing yet. Files show up here while a run works through them.</p>';
   }
 
   renderEngineResults(engines, filePath) {
@@ -560,7 +480,7 @@ class SubsyncarrPlusClient {
   renderHistory(runs) {
     const html = runs
       .map((run) => {
-        const duration = run.end_time ? ((run.end_time - run.start_time) / 1000).toFixed(0) + 's' : 'Running...';
+        const duration = run.end_time ? window.UI.formatDuration(run.end_time - run.start_time) : 'running';
         const engineStats = this.calculateEngineStats(run.files || []);
 
         // Make stats clickable if there are files in that category
@@ -580,7 +500,7 @@ class SubsyncarrPlusClient {
         return `
         <tr>
           <td>${window.UI.formatDateTime(run.start_time)}</td>
-          <td><span class="status-badge ${run.status}">${run.status}</span>${run.source && run.source !== 'scheduled' ? ` <span class="run-source">${window.UI.RUN_SOURCES[run.source] || 'manual'}</span>` : ''}</td>
+          <td class="nowrap">${this.runLabel(run)}</td>
           <td>${run.total_files}</td>
           <td>${completedCell}</td>
           <td>${skippedCell}</td>
@@ -591,9 +511,7 @@ class SubsyncarrPlusClient {
           ${this.renderEngineCell(engineStats.claudesynchro)}
           <td>${duration}</td>
           <td>
-            <button class="btn-view-logs" onclick="client.viewLogs('${run.id}')">
-              📄 View Logs
-            </button>
+            <button class="btn-view-logs" onclick="client.viewLogs('${run.id}')">Log</button>
           </td>
         </tr>
       `;
@@ -602,6 +520,22 @@ class SubsyncarrPlusClient {
 
     document.getElementById('historyBody').innerHTML =
       html || '<tr><td colspan="12" class="no-data">No runs yet</td></tr>';
+    window.Overview?.setHistory(runs);
+  }
+
+  /** "Daily sync", "Subtitle search (after import)", with the status when it is not a plain success. */
+  runLabel(run) {
+    const names = {
+      scheduled: 'Daily sync',
+      manual: 'Sync (started here)',
+      'manual-paths': 'Sync of folders',
+      library: 'Sync from Library',
+      subtitles: 'Subtitle search',
+      'subtitles-auto': 'Subtitle search (auto)',
+    };
+    const name = names[run.source] || 'Sync';
+    const status = run.status === 'completed' ? '' : ` <span class="status-badge ${run.status}">${run.status}</span>`;
+    return `${name}${status}`;
   }
 
   basename(path) {
@@ -687,8 +621,10 @@ let client;
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
     client = new SubsyncarrPlusClient();
+    window.client = client;
   });
 } else {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   client = new SubsyncarrPlusClient();
+  window.client = client;
 }

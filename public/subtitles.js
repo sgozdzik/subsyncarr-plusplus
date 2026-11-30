@@ -240,7 +240,7 @@
       text =
         'Off. Turn it on in <a href="/settings#subtitle-search">Settings</a> to search for missing subtitles on a schedule.';
     } else {
-      text = `On: every ${a.intervalHours} h, starting ${a.delayHours} h after a video appears${a.delayHours ? ' (Bazarr gets the first go)' : ''}, up to ${a.maxPerRun} videos per run.`;
+      text = `On: every ${a.intervalHours} h, up to ${a.maxPerRun} videos per run${a.delayHours ? `; videos found by the scan wait ${a.delayHours} h first` : ''}. Imports from Sonarr/Radarr are searched right away.`;
       text += ` Last run: <strong>${a.lastRun ? escapeHtml(formatDateTime(a.lastRun)) : 'never'}</strong>`;
       text += ` · next: <strong>${a.nextRun ? escapeHtml(formatRelative(a.nextRun)) : '-'}</strong>`;
       text += ` · due now: <strong>${a.due ?? '?'}</strong> · waiting: ${a.waiting ?? '?'}`;

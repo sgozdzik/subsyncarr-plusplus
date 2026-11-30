@@ -33,7 +33,7 @@ export interface SubtitleSearchSettings {
   /** Search for missing subtitles automatically. */
   auto: Value<boolean>;
   intervalHours: Value<number>;
-  /** Hours to wait after a video appears before searching (gives Bazarr the first go). */
+  /** Hours to wait after the scan finds a video before searching (webhook imports are searched at once). */
   delayHours: Value<number>;
   maxPerRun: Value<number>;
   /** Candidates downloaded and checked by content per video. */

@@ -81,6 +81,8 @@ export class ReleaseCheckService {
     stats: RequestStats;
     ms: number;
   }> = [];
+  /** RSS polls where nothing was wanted: counted, not listed (they would push real searches out). */
+  private quietPolls = { count: 0, since: Date.now(), lastAt: 0, items: 0 };
 
   constructor(
     private db: SubsyncarrPlusDatabase,
@@ -367,15 +369,15 @@ export class ReleaseCheckService {
       const xml = upstream.body.toString('utf8');
       const { xml: rewritten, stats } = await this.transform(arr, indexer, xml);
       const ms = Date.now() - started;
-      this.lastRequests.unshift({
-        at: started,
-        arr,
-        indexer,
-        type: query.q || query.tvdbid || query.imdbid ? type : `${type} (RSS)`,
-        stats,
-        ms,
-      });
-      this.lastRequests.length = Math.min(this.lastRequests.length, 30);
+      const rss = !(query.q || query.tvdbid || query.imdbid || query.tmdbid || query.tvmazeid);
+      if (rss && !stats.wanted && !stats.tagged) {
+        this.quietPolls.count++;
+        this.quietPolls.lastAt = started;
+        this.quietPolls.items += stats.items;
+      } else {
+        this.lastRequests.unshift({ at: started, arr, indexer, type: rss ? `${type} (RSS)` : type, stats, ms });
+        this.lastRequests.length = Math.min(this.lastRequests.length, 50);
+      }
       if (stats.wanted || stats.tagged) {
         log(
           `${arr}/${indexer} ${type}: ${stats.items} releases, ${stats.wanted} wanted, ${stats.probed} checked now, ${stats.cached} known, ${stats.pending} still running, ${stats.tagged} tagged (${ms} ms)`,
@@ -572,6 +574,7 @@ export class ReleaseCheckService {
       counts7d: counts,
       nzbToday: Object.fromEntries(config.indexers.map((i) => [i.name, this.db.countNzbDownload(day(), i.name, 0)])),
       requests: this.lastRequests,
+      quietPolls: this.quietPolls,
       lookups: this.lookups,
       recent: this.db.getRecentReleaseProbes(200).map((r) => ({
         ...r,
