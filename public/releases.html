@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Releases · Subsyncarr++</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧬</text></svg>"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <div class="header-top">
+          <div>
+            <h1>🧬 Subsyncarr++</h1>
+            <p class="subtitle">Releases: prefer Usenet releases that have Polish subtitles inside</p>
+          </div>
+          <nav id="mainNav" class="main-nav"></nav>
+        </div>
+      </header>
+
+      <section>
+        <h2>How it works</h2>
+        <p class="muted">
+          Sonarr and Radarr search the indexer through Subsyncarr++. For releases they would want (monitored, missing,
+          allowed quality) the start of the video is read from Usenet (the NZB and 1–3 articles, about 1–3 MB) and its
+          subtitle tracks are listed. Releases with a full Polish text track get <code>PLSUBS</code> in the title, with
+          only picture subtitles (PGS/VobSub) <code>PLPGS</code>; custom formats in Sonarr/Radarr score them. Anything
+          that goes wrong passes the indexer's answer through unchanged.
+        </p>
+        <p class="small">
+          Indexer URL in Sonarr/Radarr (Newznab, API path <code>/api</code>, the indexer's own API key; the containers
+          must share a Docker network with Subsyncarr++):
+          <code id="proxyExample">http://subsyncarr:3000/indexer/sonarr/&lt;name&gt;</code>
+        </p>
+        <div id="statsLine" class="small"></div>
+      </section>
+
+      <form id="releaseForm">
+        <section>
+          <h2>Settings</h2>
+          <div class="form-grid">
+            <label for="rcEnabled">Checking</label>
+            <div>
+              <label class="checkbox"
+                ><input type="checkbox" id="rcEnabled" /> Check releases and tag the ones with Polish subtitles</label
+              >
+              <div class="muted small">Off: the indexer URLs keep working and pass results through unchanged.</div>
+            </div>
+
+            <label for="nntpHost">Usenet server</label>
+            <div>
+              <div class="secret-row">
+                <input type="text" id="nntpHost" autocomplete="off" placeholder="news.example.com" />
+                <input type="number" id="nntpPort" min="1" max="65535" style="width: 6em" />
+                <label class="checkbox"><input type="checkbox" id="nntpSsl" /> SSL</label>
+              </div>
+              <div class="secret-row">
+                <input type="text" id="nntpUser" autocomplete="off" placeholder="user name" />
+                <input type="password" id="nntpPass" autocomplete="new-password" placeholder="password" />
+                <span>connections</span>
+                <input type="number" id="nntpConnections" min="1" max="20" style="width: 5em" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="usenet">Save &amp; test</button>
+              </div>
+              <div class="muted small">Counts against your provider's connection limit together with SABnzbd.</div>
+              <div class="small" id="usenetResult"></div>
+            </div>
+
+            <label for="sonarrUrl">Sonarr</label>
+            <div>
+              <div class="secret-row">
+                <input type="text" id="sonarrUrl" autocomplete="off" placeholder="http://192.168.1.2:8989" />
+                <input type="password" id="sonarrKey" autocomplete="off" placeholder="API key" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="sonarr">Save &amp; test</button>
+              </div>
+              <div class="small" id="sonarrResult"></div>
+            </div>
+
+            <label for="radarrUrl">Radarr</label>
+            <div>
+              <div class="secret-row">
+                <input type="text" id="radarrUrl" autocomplete="off" placeholder="http://192.168.1.2:7878" />
+                <input type="password" id="radarrKey" autocomplete="off" placeholder="API key" />
+                <button type="button" class="btn btn-secondary btn-sm" data-test="radarr">Save &amp; test</button>
+              </div>
+              <div class="small" id="radarrResult"></div>
+            </div>
+
+            <label>Indexers</label>
+            <div>
+              <div id="indexerRows" class="form-stack"></div>
+              <button type="button" id="addIndexer" class="btn btn-secondary btn-sm">Add indexer</button>
+              <div class="muted small">
+                Name (used in the URL above) and the indexer's address without <code>/api</code>, e.g.
+                <code>https://api.nzbgeek.info</code>.
+              </div>
+            </div>
+
+            <label for="budget">Limits</label>
+            <div class="form-stack">
+              <div>
+                Answer Sonarr/Radarr within <input type="number" id="budget" min="5" max="90" /> seconds (slower checks
+                finish in the background)
+              </div>
+              <div>
+                Check up to <input type="number" id="maxPerItem" min="1" max="20" /> releases per episode/movie and
+                <input type="number" id="maxPerRequest" min="1" max="50" /> per search
+              </div>
+              <div>
+                At most <input type="number" id="nzbPerDay" min="1" max="1000" /> NZB downloads per indexer per day and
+                <input type="number" id="maxMb" min="1" max="50" /> MB of articles per release
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">Save settings</button>
+        </div>
+      </form>
+
+      <section>
+        <h2>Check an NZB</h2>
+        <div class="secret-row">
+          <input type="text" id="probeLink" class="wide-input" placeholder="NZB link (https://…)" />
+          <button type="button" id="probeButton" class="btn btn-secondary btn-sm">Check</button>
+        </div>
+        <pre id="probeResult" class="small hidden"></pre>
+      </section>
+
+      <section>
+        <div class="section-header">
+          <h2>Recent searches</h2>
+        </div>
+        <table class="details-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>From</th>
+              <th>Request</th>
+              <th>Releases</th>
+              <th>Wanted</th>
+              <th>Checked</th>
+              <th>Known</th>
+              <th>Tagged</th>
+              <th>Took</th>
+            </tr>
+          </thead>
+          <tbody id="requestRows"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <div class="section-header">
+          <h2>Checked releases</h2>
+          <button type="button" id="forgetAll" class="btn btn-secondary btn-sm">Forget all</button>
+        </div>
+        <table class="details-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Result</th>
+              <th>Release</th>
+              <th>Details</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="probeRows"></tbody>
+        </table>
+      </section>
+    </div>
+
+    <script src="/common.js"></script>
+    <script src="/releases.js"></script>
+  </body>
+</html>

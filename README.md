@@ -6,6 +6,7 @@ It was built for Polish subtitles, where the subtitle text has to stay (English 
 
 - Same container layout as Subsyncarr Plus: same env vars, port `3000`, `/app/data` volume and database. Switching is a change of image name.
 - ffsubsync, autosubsync and alass still run as before; claudesynchro writes its own `*.claudesynchro.srt` next to them.
+- It can tell Sonarr/Radarr which Usenet releases [have Polish subtitles inside](#preferring-releases-with-polish-subtitles-usenet) before they download.
 - It can also [find missing subtitles](#finding-subtitles) (napisy24 by title, napiprojekt, OpenSubtitles.com) and keep only the ones that match the video by content: a fallback for Bazarr, or its replacement.
 
 ## What claudesynchro does differently
@@ -103,6 +104,21 @@ claudesynchro subs search --title "Breaking Bad" --season 1 --episode 2 [--video
 claudesynchro subs find --video "Show - S01E02.mkv" --output "Show - S01E02.pl.srt" --title "Show" --season 1 --episode 2
 claudesynchro subs check --provider napisy24
 ```
+
+## Preferring releases with Polish subtitles (Usenet)
+
+Few Usenet releases say "PL" or "MULTi" in the name, but many WEB-DL releases carry Polish subtitles inside the MKV. Subsyncarr++ can sit between Sonarr/Radarr and a newznab indexer and look inside:
+
+1. Sonarr/Radarr search the indexer through `http://subsyncarr:3000/indexer/<sonarr|radarr>/<name>` (API path `/api`, the indexer's own API key, passed through).
+2. For releases they would want (asked through their `parse` API: monitored, missing, allowed quality, custom format score above the minimum; at most a few per episode/movie, best first) the NZB is downloaded and the first 1–3 articles of the video are read from your Usenet provider: plain MKV/MP4 or inside a stored RAR4/RAR5, obfuscated names included. The Matroska/MP4 track list gives every subtitle track with its language and forced flag. Polish `.srt` files in the post and MediaInfo in the NFO count too; an indexer `subs` attribute is used without downloading anything.
+3. Titles of releases with a full Polish text track get `PLSUBS` before the release group (`Show.S01E01.1080p.WEB-DL.H.264.PLSUBS-GRP`), picture-only Polish subtitles (PGS/VobSub) `PLPGS`. Neither changes what Sonarr/Radarr parse (language, quality, group). Custom formats matching these words decide how much they count.
+4. A search waits at most the time budget (40 s); slower checks finish in the background and are remembered (by release name, shared across indexers, 90 days). Errors are retried after an hour.
+
+Anything that goes wrong (Usenet, Sonarr API, a parsing error) passes the indexer's answer through unchanged, and the checking can be switched off on the **Releases** page without touching Sonarr/Radarr. For extra safety keep the direct indexer as a second, lower-priority entry: when Subsyncarr++ is down Sonarr/Radarr still search it directly, and while both work the tagged copy of a release scores higher.
+
+Cost: one NZB download per checked release (indexers count these like grabs; there is a daily cap per indexer) and about 1–3 MB of articles. Password-protected or compressed archives cannot be read ("unknown").
+
+Everything is set on the **Releases** page: Usenet server (host, port, SSL, login, connections), Sonarr/Radarr URL and API key, the indexers (name + URL) and the limits. The page lists recent searches and every checked release with its subtitle tracks.
 
 ## Switching from Subsyncarr Plus (Portainer / QNAP)
 

@@ -5,6 +5,7 @@
     ['/', 'Dashboard'],
     ['/library', 'Library'],
     ['/subtitles', 'Subtitles'],
+    ['/releases', 'Releases'],
     ['/settings', 'Settings'],
     ['/diagnostics', 'Diagnostics'],
   ];

@@ -1,0 +1,163 @@
+/** Sonarr / Radarr: does a release title match something they want, and how good is it for them? */
+
+export type ArrKind = 'sonarr' | 'radarr';
+
+export interface ArrConfig {
+  url: string;
+  apiKey: string;
+}
+
+export interface Relevance {
+  wanted: boolean;
+  /** What it matched ("Show S01E02", "Movie (2024)"), for the log. */
+  label: string;
+  /** Key of the wanted item (episodes or movie) so probes can be limited per item. */
+  itemKey: string;
+  /** Higher is better: position of the quality in the profile, then custom format score. */
+  rank: number;
+  reason: string;
+}
+
+interface QualityProfile {
+  id: number;
+  upgradeAllowed: boolean;
+  minFormatScore: number;
+  /** quality id -> position (higher is better); only allowed qualities. */
+  allowed: Map<number, number>;
+}
+
+interface ProfileItem {
+  quality?: { id: number };
+  allowed: boolean;
+  items?: ProfileItem[];
+}
+
+const PROFILE_TTL_MS = 10 * 60 * 1000;
+const REQUEST_TIMEOUT_MS = 10000;
+
+export class ArrClient {
+  private profiles: { at: number; byId: Map<number, QualityProfile> } | null = null;
+
+  constructor(
+    public kind: ArrKind,
+    private config: ArrConfig,
+  ) {}
+
+  get configured(): boolean {
+    return Boolean(this.config.url && this.config.apiKey);
+  }
+
+  private async get<T>(path: string): Promise<T> {
+    const url = `${this.config.url.replace(/\/+$/, '')}/api/v3/${path}`;
+    const response = await fetch(url, {
+      headers: { 'X-Api-Key': this.config.apiKey },
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`${this.kind} ${path.split('?')[0]}: HTTP ${response.status}`);
+    }
+    return (await response.json()) as T;
+  }
+
+  async status(): Promise<{ version: string; appName: string }> {
+    return this.get('system/status');
+  }
+
+  private async profile(id: number): Promise<QualityProfile | null> {
+    if (!this.profiles || Date.now() - this.profiles.at > PROFILE_TTL_MS) {
+      const list =
+        await this.get<Array<{ id: number; upgradeAllowed: boolean; minFormatScore: number; items: ProfileItem[] }>>(
+          'qualityprofile',
+        );
+      const byId = new Map<number, QualityProfile>();
+      for (const p of list) {
+        const allowed = new Map<number, number>();
+        p.items.forEach((item, position) => {
+          const ids = item.quality ? [item.quality.id] : (item.items || []).map((i) => i.quality?.id ?? -1);
+          if (item.allowed) {
+            ids.forEach((id) => allowed.set(id, position));
+          }
+        });
+        byId.set(p.id, { id: p.id, upgradeAllowed: p.upgradeAllowed, minFormatScore: p.minFormatScore ?? 0, allowed });
+      }
+      this.profiles = { at: Date.now(), byId };
+    }
+    return this.profiles.byId.get(id) ?? null;
+  }
+
+  /** Asks the app to parse the title, then decides whether it would consider grabbing it. */
+  async relevance(title: string): Promise<Relevance> {
+    const parsed = await this.get<ParseResponse>(`parse?title=${encodeURIComponent(title)}`);
+    const not = (reason: string, label = ''): Relevance => ({ wanted: false, label, itemKey: '', rank: 0, reason });
+    const quality = (this.kind === 'sonarr' ? parsed.parsedEpisodeInfo : parsed.parsedMovieInfo)?.quality?.quality?.id;
+    const score = parsed.customFormatScore ?? 0;
+
+    if (this.kind === 'sonarr') {
+      const series = parsed.series;
+      if (!series) {
+        return not('not a series in Sonarr');
+      }
+      const episodes = parsed.episodes || [];
+      const label = `${series.title} ${episodes
+        .map((e) => `S${String(e.seasonNumber).padStart(2, '0')}E${String(e.episodeNumber).padStart(2, '0')}`)
+        .join(',')}`.trim();
+      if (!series.monitored) {
+        return not('series not monitored', label);
+      }
+      const profile = await this.profile(series.qualityProfileId);
+      const missing = episodes.filter((e) => e.monitored && !e.hasFile);
+      const upgradable = profile?.upgradeAllowed ? episodes.filter((e) => e.monitored) : [];
+      if (!missing.length && !upgradable.length) {
+        return not(
+          episodes.length ? 'episodes not wanted (have files or not monitored)' : 'no episodes matched',
+          label,
+        );
+      }
+      return this.judge(profile, quality, score, label, `s${series.id}:${episodes.map((e) => e.id).join(',')}`);
+    }
+
+    const movie = parsed.movie;
+    if (!movie) {
+      return not('not a movie in Radarr');
+    }
+    const label = `${movie.title}${movie.year ? ` (${movie.year})` : ''}`;
+    if (!movie.monitored) {
+      return not('movie not monitored', label);
+    }
+    const profile = await this.profile(movie.qualityProfileId);
+    if (movie.hasFile && !profile?.upgradeAllowed) {
+      return not('movie already has a file', label);
+    }
+    return this.judge(profile, quality, score, label, `m${movie.id}`);
+  }
+
+  private judge(
+    profile: QualityProfile | null,
+    quality: number | undefined,
+    score: number,
+    label: string,
+    itemKey: string,
+  ): Relevance {
+    if (!profile) {
+      return { wanted: false, label, itemKey, rank: 0, reason: 'quality profile not found' };
+    }
+    const position = quality === undefined ? undefined : profile.allowed.get(quality);
+    if (position === undefined) {
+      return { wanted: false, label, itemKey, rank: 0, reason: 'quality not allowed in the profile' };
+    }
+    if (score < profile.minFormatScore) {
+      return { wanted: false, label, itemKey, rank: 0, reason: `custom format score ${score} below the minimum` };
+    }
+    return { wanted: true, label, itemKey, rank: position * 1e6 + score, reason: 'wanted' };
+  }
+}
+
+interface ParseResponse {
+  title: string;
+  parsedEpisodeInfo?: { quality?: { quality?: { id: number } } };
+  parsedMovieInfo?: { quality?: { quality?: { id: number } } };
+  series?: { id: number; title: string; monitored: boolean; qualityProfileId: number };
+  episodes?: Array<{ id: number; seasonNumber: number; episodeNumber: number; hasFile: boolean; monitored: boolean }>;
+  movie?: { id: number; title: string; year?: number; monitored: boolean; hasFile: boolean; qualityProfileId: number };
+  customFormatScore?: number;
+}

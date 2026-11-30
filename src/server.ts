@@ -14,6 +14,7 @@ import { collectDiagnostics, renderReport } from './diagnostics';
 import { SCHEDULE_TIMEZONE } from './settings';
 import { getEnabledEngines } from './engines';
 import { SubtitleSearchService } from './subtitleSearch';
+import { ReleaseCheckService } from './release/service';
 
 export class SubsyncarrPlusServer {
   private app = express();
@@ -28,6 +29,7 @@ export class SubsyncarrPlusServer {
     private library: Library,
     private dbPath: string,
     private subtitleSearch: SubtitleSearchService,
+    private releaseCheck: ReleaseCheckService,
   ) {
     this.setupMiddleware();
     this.setupRoutes();
@@ -437,6 +439,50 @@ export class SubsyncarrPlusServer {
     this.app.post(
       '/api/subtitles/check',
       handle((req) => this.subtitleSearch.check(body(req).provider)),
+    );
+
+    // Releases: newznab proxy for Sonarr/Radarr that marks releases with Polish subtitles inside
+    const indexerProxy = async (req: express.Request, res: express.Response) => {
+      const arr = String(req.params.arr).toLowerCase();
+      if (arr !== 'sonarr' && arr !== 'radarr') {
+        res
+          .status(404)
+          .type('application/xml')
+          .send('<error code="300" description="Use /indexer/sonarr/... or /indexer/radarr/..."/>');
+        return;
+      }
+      const query: Record<string, string> = {};
+      for (const [key, value] of Object.entries(req.query)) {
+        query[key] = Array.isArray(value) ? String(value[0]) : String(value ?? '');
+      }
+      const result = await this.releaseCheck.handleIndexerRequest(arr, String(req.params.indexer), query);
+      res.status(result.status).type(result.contentType).send(result.body);
+    };
+    this.app.get('/indexer/:arr/:indexer/api', indexerProxy);
+    this.app.get('/indexer/:arr/:indexer', indexerProxy);
+
+    this.app.get(
+      '/api/releases',
+      handle(() => this.releaseCheck.overview()),
+    );
+    this.app.put(
+      '/api/releases/settings',
+      handle((req) => {
+        this.releaseCheck.settings.update(body(req));
+        return this.releaseCheck.settings.snapshot();
+      }),
+    );
+    this.app.post(
+      '/api/releases/test',
+      handle((req) => this.releaseCheck.test(String(body(req).what))),
+    );
+    this.app.post(
+      '/api/releases/probe',
+      handle((req) => this.releaseCheck.probeManual(body(req).link)),
+    );
+    this.app.post(
+      '/api/releases/forget',
+      handle((req) => ({ forgotten: this.releaseCheck.forget(body(req).key) })),
     );
   }
 

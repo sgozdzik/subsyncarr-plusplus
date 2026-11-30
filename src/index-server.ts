@@ -8,6 +8,8 @@ import { Scheduler } from './scheduler';
 import { Library } from './library';
 import { ensureEngineDirsOnPath } from './helpers';
 import { SubtitleSearchService } from './subtitleSearch';
+import { ReleaseCheckService } from './release/service';
+import { ReleaseCheckSettings } from './release/settings';
 
 // Keep recent log lines for the Diagnostics page.
 captureConsole();
@@ -46,7 +48,20 @@ async function main() {
   subtitleSearch.attach(coordinator);
   engine.subtitleSearch = subtitleSearch;
   subtitleSearch.start();
-  const server = new SubsyncarrPlusServer(coordinator, stateManager, scheduler, library, dbPath, subtitleSearch);
+  // Releases: marks Usenet releases with Polish subtitles inside for Sonarr/Radarr (newznab proxy)
+  const releaseCheck = new ReleaseCheckService(
+    stateManager.getDatabase(),
+    new ReleaseCheckSettings(stateManager.getDatabase()),
+  );
+  const server = new SubsyncarrPlusServer(
+    coordinator,
+    stateManager,
+    scheduler,
+    library,
+    dbPath,
+    subtitleSearch,
+    releaseCheck,
+  );
 
   // Start HTTP server
   server.start(port, host);
@@ -111,6 +126,7 @@ async function main() {
   process.on('SIGTERM', () => {
     console.log(`[${new Date().toISOString()}] SIGTERM received, shutting down gracefully...`);
     subtitleSearch.stop();
+    releaseCheck.close();
     server.close();
     stateManager.close();
     process.exit(0);

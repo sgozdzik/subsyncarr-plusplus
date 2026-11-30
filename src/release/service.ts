@@ -1,0 +1,476 @@
+import { ReleaseProbeRow, SubsyncarrPlusDatabase } from '../database';
+import { ArrClient, ArrKind, Relevance } from './arr';
+import { SubtitleTrack } from './containers';
+import { TOKENS, NewznabItem, parseNewznabItems, releaseKey, rewriteTitles } from './newznab';
+import { NntpPool } from './nntp';
+import { ProbeResult, Verdict, probeNzb, subtitlesFromIndexer, verdictFromTracks } from './probe';
+import { ReleaseCheckSettings } from './settings';
+
+const SEARCH_TYPES = new Set(['search', 'tvsearch', 'movie', 'movie-search', 'tv-search']);
+const UPSTREAM_TIMEOUT_MS = 90000;
+const NZB_TIMEOUT_MS = 20000;
+/** Errors (network, missing articles) are tried again after this long; real answers are kept. */
+const ERROR_RETRY_MS = 60 * 60 * 1000;
+const RELEVANCE_TTL_MS = 30 * 60 * 1000;
+const KEEP_DAYS = 90;
+
+export interface UpstreamResponse {
+  status: number;
+  contentType: string;
+  body: Buffer;
+}
+
+export interface StoredProbe extends Omit<ReleaseProbeRow, 'tracks' | 'audio'> {
+  tracks: SubtitleTrack[];
+  audio: string[];
+}
+
+interface RequestStats {
+  items: number;
+  wanted: number;
+  probed: number;
+  tagged: number;
+  cached: number;
+  pending: number;
+}
+
+const log = (message: string) => console.log(`[${new Date().toISOString()}] [release-check] ${message}`);
+
+function day(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+/** Runs at most `limit` tasks at once. */
+class Limiter {
+  private running = 0;
+  private queue: Array<() => void> = [];
+
+  constructor(public limit: number) {}
+
+  async run<T>(task: () => Promise<T>): Promise<T> {
+    while (this.running >= this.limit) {
+      await new Promise<void>((resolve) => this.queue.push(resolve));
+    }
+    this.running++;
+    try {
+      return await task();
+    } finally {
+      this.running--;
+      this.queue.shift()?.();
+    }
+  }
+}
+
+export class ReleaseCheckService {
+  private pool: NntpPool | null = null;
+  private probeLimiter = new Limiter(4);
+  private inflight = new Map<string, Promise<StoredProbe>>();
+  private relevanceCache = new Map<string, { at: number; value: Relevance }>();
+  private clients: Partial<Record<ArrKind, { key: string; client: ArrClient }>> = {};
+  private lastRequests: Array<{
+    at: number;
+    arr: string;
+    indexer: string;
+    type: string;
+    stats: RequestStats;
+    ms: number;
+  }> = [];
+
+  constructor(
+    private db: SubsyncarrPlusDatabase,
+    public settings: ReleaseCheckSettings,
+  ) {
+    const cleanup = () => {
+      const removed = this.db.deleteReleaseProbes(Date.now() - KEEP_DAYS * 86400000);
+      if (removed) {
+        log(`removed ${removed} checks older than ${KEEP_DAYS} days`);
+      }
+    };
+    setTimeout(cleanup, 10000).unref?.();
+    setInterval(cleanup, 86400000).unref?.();
+  }
+
+  // ------------------------------------------------------------ helpers
+
+  private nntp(): NntpPool {
+    const config = this.settings.config().nntp;
+    if (!config.host) {
+      throw new Error('Usenet server is not set up');
+    }
+    const fresh = new NntpPool(config);
+    if (!this.pool || this.pool.configKey !== fresh.configKey) {
+      this.pool?.close();
+      this.pool = fresh;
+      this.probeLimiter.limit = config.connections;
+    }
+    return this.pool;
+  }
+
+  private arr(kind: ArrKind): ArrClient {
+    const config = this.settings.config()[kind];
+    const key = `${config.url}|${config.apiKey}`;
+    const cached = this.clients[kind];
+    if (cached && cached.key === key) {
+      return cached.client;
+    }
+    const client = new ArrClient(kind, config);
+    this.clients[kind] = { key, client };
+    this.relevanceCache.clear();
+    return client;
+  }
+
+  private async relevance(kind: ArrKind, title: string): Promise<Relevance> {
+    const cacheKey = `${kind}|${title}`;
+    const cached = this.relevanceCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < RELEVANCE_TTL_MS) {
+      return cached.value;
+    }
+    const value = await this.arr(kind).relevance(title);
+    this.relevanceCache.set(cacheKey, { at: Date.now(), value });
+    if (this.relevanceCache.size > 5000) {
+      const oldest = [...this.relevanceCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 1000);
+      oldest.forEach(([k]) => this.relevanceCache.delete(k));
+    }
+    return value;
+  }
+
+  private stored(key: string): StoredProbe | null {
+    const row = this.db.getReleaseProbe(key);
+    if (!row) {
+      return null;
+    }
+    if (row.verdict === 'error' && Date.now() - row.created_at > ERROR_RETRY_MS) {
+      return null;
+    }
+    return { ...row, tracks: JSON.parse(row.tracks || '[]'), audio: JSON.parse(row.audio || '[]') };
+  }
+
+  private save(
+    key: string,
+    meta: { title: string; indexer: string | null; arr: string | null; label: string | null },
+    result: Omit<ProbeResult, 'verdict'> & { verdict: Verdict | 'error' },
+    ms: number,
+  ): StoredProbe {
+    const row: ReleaseProbeRow = {
+      key,
+      title: meta.title,
+      indexer: meta.indexer,
+      arr: meta.arr,
+      label: meta.label,
+      verdict: result.verdict,
+      source: result.source,
+      message: result.message.slice(0, 1000),
+      tracks: JSON.stringify(result.tracks),
+      audio: JSON.stringify(result.audio),
+      bytes: result.bytes,
+      duration_ms: Math.round(ms),
+      created_at: Date.now(),
+    };
+    this.db.saveReleaseProbe(row);
+    return { ...row, tracks: result.tracks, audio: result.audio };
+  }
+
+  // ------------------------------------------------------------ probing
+
+  /** Downloads the NZB and reads the start of the video. Counts the NZB download for the indexer. */
+  async probeLink(link: string, indexer: string | null): Promise<ProbeResult> {
+    const config = this.settings.config();
+    if (indexer) {
+      const used = this.db.countNzbDownload(day(), indexer, 0);
+      if (used >= config.nzbPerDay) {
+        throw new Error(`daily limit of ${config.nzbPerDay} NZB downloads for ${indexer} reached`);
+      }
+    }
+    const pool = this.nntp();
+    const response = await fetch(link, { signal: AbortSignal.timeout(NZB_TIMEOUT_MS), redirect: 'follow' });
+    if (indexer) {
+      this.db.countNzbDownload(day(), indexer, 1);
+    }
+    if (!response.ok) {
+      throw new Error(`NZB download: HTTP ${response.status}`);
+    }
+    const xml = await response.text();
+    return probeNzb(xml, {
+      fetchArticle: (id) => pool.body(id),
+      maxBytes: config.maxMegabytes * 1024 * 1024,
+    });
+  }
+
+  /** Checks one release once; concurrent requests for the same release share the work. */
+  private probeItem(item: NewznabItem, meta: { indexer: string; arr: ArrKind; label: string }): Promise<StoredProbe> {
+    const key = releaseKey(item.title);
+    const running = this.inflight.get(key);
+    if (running) {
+      return running;
+    }
+    const task = this.probeLimiter
+      .run(async () => {
+        const started = Date.now();
+        try {
+          const result = await this.probeLink(item.link, meta.indexer);
+          log(
+            `${item.title}: ${result.verdict} (${result.message}; ${Math.round(result.bytes / 1024)} KB, ${Date.now() - started} ms)`,
+          );
+          return this.save(key, { title: item.title, ...meta }, result, Date.now() - started);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          log(`${item.title}: error: ${message}`);
+          return this.save(
+            key,
+            { title: item.title, ...meta },
+            { verdict: 'error', source: 'none', tracks: [], audio: [], message, bytes: 0 },
+            Date.now() - started,
+          );
+        }
+      })
+      .finally(() => this.inflight.delete(key));
+    this.inflight.set(key, task);
+    return task;
+  }
+
+  // ------------------------------------------------------------ proxy
+
+  upstreamFor(indexer: string): string | null {
+    return this.settings.config().indexers.find((i) => i.name === indexer.toLowerCase())?.url ?? null;
+  }
+
+  /** Forwards a newznab request; search results get the Polish-subtitle token in titles. */
+  async handleIndexerRequest(arr: ArrKind, indexer: string, query: Record<string, string>): Promise<UpstreamResponse> {
+    const base = this.upstreamFor(indexer);
+    if (!base) {
+      return newznabError(404, 300, `Unknown indexer "${indexer}": add it on the Releases page`);
+    }
+    const url = `${base.replace(/\/+$/, '')}/api?${new URLSearchParams(query).toString()}`;
+    let upstream: UpstreamResponse;
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS), redirect: 'follow' });
+      upstream = {
+        status: response.status,
+        contentType: response.headers.get('content-type') || 'application/xml',
+        body: Buffer.from(await response.arrayBuffer()),
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`${arr}/${indexer}: upstream failed: ${message}`);
+      return newznabError(502, 900, `Indexer unreachable: ${message}`);
+    }
+    const type = (query.t || '').toLowerCase();
+    const config = this.settings.config();
+    if (
+      !config.enabled ||
+      !SEARCH_TYPES.has(type) ||
+      upstream.status !== 200 ||
+      !/xml|rss/i.test(upstream.contentType) ||
+      query.o === 'json'
+    ) {
+      return upstream;
+    }
+    const started = Date.now();
+    try {
+      const xml = upstream.body.toString('utf8');
+      const { xml: rewritten, stats } = await this.transform(arr, indexer, xml);
+      const ms = Date.now() - started;
+      this.lastRequests.unshift({
+        at: started,
+        arr,
+        indexer,
+        type: query.q || query.tvdbid || query.imdbid ? type : `${type} (RSS)`,
+        stats,
+        ms,
+      });
+      this.lastRequests.length = Math.min(this.lastRequests.length, 30);
+      if (stats.wanted || stats.tagged) {
+        log(
+          `${arr}/${indexer} ${type}: ${stats.items} releases, ${stats.wanted} wanted, ${stats.probed} checked now, ${stats.cached} known, ${stats.pending} still running, ${stats.tagged} tagged (${ms} ms)`,
+        );
+      }
+      return { ...upstream, body: Buffer.from(rewritten, 'utf8') };
+    } catch (error) {
+      // Never stand in the way: pass the indexer's answer through unchanged.
+      log(
+        `${arr}/${indexer}: check failed, passing results through: ${error instanceof Error ? error.message : error}`,
+      );
+      return upstream;
+    }
+  }
+
+  async transform(arr: ArrKind, indexer: string, xml: string): Promise<{ xml: string; stats: RequestStats }> {
+    const config = this.settings.config();
+    const items = parseNewznabItems(xml);
+    const stats: RequestStats = { items: items.length, wanted: 0, probed: 0, tagged: 0, cached: 0, pending: 0 };
+    const verdicts = new Map<number, Verdict>();
+    const deadline = Date.now() + config.budgetSeconds * 1000;
+    const client = this.arr(arr);
+
+    // 1. Answers already known, or given by the indexer itself.
+    const unknown: number[] = [];
+    items.forEach((item, index) => {
+      const known = this.stored(releaseKey(item.title));
+      if (known && known.verdict !== 'error') {
+        verdicts.set(index, known.verdict as Verdict);
+        stats.cached++;
+        return;
+      }
+      if (item.attrs.subs) {
+        const tracks = subtitlesFromIndexer(item.attrs.subs);
+        const verdict = verdictFromTracks(tracks);
+        verdicts.set(index, verdict);
+        this.save(
+          releaseKey(item.title),
+          { title: item.title, indexer, arr, label: null },
+          { verdict, source: 'indexer', tracks, audio: [], message: `indexer: ${item.attrs.subs}`, bytes: 0 },
+          0,
+        );
+        return;
+      }
+      if (item.link) {
+        unknown.push(index);
+      }
+    });
+
+    // 2. Which of the rest Sonarr/Radarr would want, best first per episode/movie.
+    if (unknown.length && client.configured && Date.now() < deadline) {
+      const relevance = new Map<number, Relevance>();
+      const limiter = new Limiter(4);
+      await Promise.all(
+        unknown.map((index) =>
+          limiter.run(async () => {
+            try {
+              relevance.set(index, await this.relevance(arr, items[index].title));
+            } catch (error) {
+              log(`${arr} parse failed for ${items[index].title}: ${error instanceof Error ? error.message : error}`);
+            }
+          }),
+        ),
+      );
+      const wanted = unknown.filter((index) => relevance.get(index)?.wanted);
+      stats.wanted = wanted.length;
+      const byItem = new Map<string, number[]>();
+      wanted.forEach((index) => {
+        const key = relevance.get(index)!.itemKey;
+        byItem.set(key, [...(byItem.get(key) || []), index]);
+      });
+      const chosen: number[] = [];
+      for (const list of byItem.values()) {
+        list.sort((a, b) => relevance.get(b)!.rank - relevance.get(a)!.rank || items[b].size - items[a].size);
+        chosen.push(...list.slice(0, config.maxPerItem));
+      }
+      chosen.sort((a, b) => relevance.get(b)!.rank - relevance.get(a)!.rank);
+      const toProbe = chosen.slice(0, config.maxPerRequest);
+
+      // 3. Check them, waiting at most until the deadline; slower checks finish in the background.
+      if (toProbe.length && config.nntp.host) {
+        const tasks = toProbe.map((index) =>
+          this.probeItem(items[index], { indexer, arr, label: relevance.get(index)!.label }).then((probe) => {
+            if (probe.verdict !== 'error') {
+              verdicts.set(index, probe.verdict as Verdict);
+            }
+            stats.probed++;
+          }),
+        );
+        const timeLeft = Math.max(0, deadline - Date.now());
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([
+          Promise.allSettled(tasks),
+          new Promise<void>((resolve) => (timer = setTimeout(resolve, timeLeft))),
+        ]);
+        clearTimeout(timer);
+        stats.pending = toProbe.length - stats.probed;
+      }
+    }
+
+    const tokens = new Map<number, string>();
+    verdicts.forEach((verdict, index) => {
+      if (verdict === 'pl' || verdict === 'pl-image') {
+        tokens.set(index, TOKENS[verdict]);
+      }
+    });
+    stats.tagged = tokens.size;
+    return { xml: rewriteTitles(xml, items, tokens), stats };
+  }
+
+  // ------------------------------------------------------------ UI
+
+  overview() {
+    const since = Date.now() - 7 * 86400000;
+    const counts = Object.fromEntries(this.db.releaseProbeCounts(since).map((r) => [r.verdict, r.n]));
+    const config = this.settings.config();
+    return {
+      settings: this.settings.snapshot(),
+      counts7d: counts,
+      nzbToday: Object.fromEntries(config.indexers.map((i) => [i.name, this.db.countNzbDownload(day(), i.name, 0)])),
+      requests: this.lastRequests,
+      recent: this.db.getRecentReleaseProbes(200).map((r) => ({
+        ...r,
+        tracks: JSON.parse(r.tracks || '[]'),
+        audio: JSON.parse(r.audio || '[]'),
+      })),
+    };
+  }
+
+  async test(what: string): Promise<{ ok: boolean; message: string }> {
+    if (what === 'usenet') {
+      const config = this.settings.config().nntp;
+      if (!config.host) {
+        return { ok: false, message: 'Set the server first' };
+      }
+      try {
+        await new NntpPool({ ...config, connections: 1 }).test();
+        return { ok: true, message: `Logged in to ${config.host}` };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (what === 'sonarr' || what === 'radarr') {
+      const client = this.arr(what);
+      if (!client.configured) {
+        return { ok: false, message: 'Set the URL and API key first' };
+      }
+      try {
+        const status = await client.status();
+        return { ok: true, message: `${status.appName || what} ${status.version}` };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    throw new Error(`Unknown test: ${what}`);
+  }
+
+  /** Manual check of one NZB link (from the Releases page). Not stored. */
+  async probeManual(link: unknown): Promise<ProbeResult & { ms: number }> {
+    if (typeof link !== 'string' || !/^https?:\/\//.test(link)) {
+      throw new Error('link must be an http(s) URL of an NZB');
+    }
+    const started = Date.now();
+    const result = await this.probeLink(link, null);
+    return { ...result, ms: Date.now() - started };
+  }
+
+  forget(key: unknown): number {
+    if (key === undefined || key === null || key === '') {
+      return this.db.deleteReleaseProbes(null);
+    }
+    if (typeof key !== 'string') {
+      throw new Error('key must be text');
+    }
+    const row = this.db.getReleaseProbe(key);
+    if (!row) {
+      return 0;
+    }
+    this.db.saveReleaseProbe({ ...row, verdict: 'error', created_at: 0 });
+    return 1;
+  }
+
+  close() {
+    this.pool?.close();
+  }
+}
+
+function newznabError(status: number, code: number, description: string): UpstreamResponse {
+  const safe = description.replace(/[<>&"]/g, ' ');
+  return {
+    status,
+    contentType: 'application/xml; charset=utf-8',
+    body: Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>\n<error code="${code}" description="${safe}"/>\n`),
+  };
+}

@@ -24,6 +24,23 @@ export type RunSource = 'scheduled' | 'manual' | 'manual-paths' | 'library' | 's
  */
 export type SubtitleSearchStatus = 'wanted' | 'found' | 'downloaded' | 'not-found' | 'embedded' | 'error';
 
+/** One checked Usenet release (see src/release). */
+export interface ReleaseProbeRow {
+  key: string;
+  title: string;
+  indexer: string | null;
+  arr: string | null;
+  label: string | null;
+  verdict: string;
+  source: string | null;
+  message: string | null;
+  tracks: string | null;
+  audio: string | null;
+  bytes: number | null;
+  duration_ms: number | null;
+  created_at: number;
+}
+
 export interface SubtitleSearchState {
   video_path: string;
   status: SubtitleSearchStatus;
@@ -243,6 +260,32 @@ export class SubsyncarrPlusDatabase {
         updated_at INTEGER NOT NULL
       );
     `);
+
+    // Migration (Subsyncarr++): checked Usenet releases (Polish subtitles inside) and NZB downloads per day
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS release_probes (
+        key TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        indexer TEXT,
+        arr TEXT,
+        label TEXT,
+        verdict TEXT NOT NULL,
+        source TEXT,
+        message TEXT,
+        tracks TEXT,
+        audio TEXT,
+        bytes INTEGER,
+        duration_ms INTEGER,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_release_probes_created ON release_probes(created_at);
+      CREATE TABLE IF NOT EXISTS release_nzb_usage (
+        day TEXT NOT NULL,
+        indexer TEXT NOT NULL,
+        count INTEGER NOT NULL,
+        PRIMARY KEY (day, indexer)
+      );
+    `);
   }
 
   // Subtitle search methods
@@ -326,6 +369,57 @@ export class SubsyncarrPlusDatabase {
            imdb_id = excluded.imdb_id, updated_at = excluded.updated_at`,
       )
       .run(titleKey, value.title, value.year, value.imdbId, Date.now());
+  }
+
+  // Release check methods
+  getReleaseProbe(key: string): ReleaseProbeRow | null {
+    return (
+      (this.db.prepare('SELECT * FROM release_probes WHERE key = ?').get(key) as ReleaseProbeRow | undefined) ?? null
+    );
+  }
+
+  saveReleaseProbe(row: ReleaseProbeRow): void {
+    this.db
+      .prepare(
+        `INSERT OR REPLACE INTO release_probes
+         (key, title, indexer, arr, label, verdict, source, message, tracks, audio, bytes, duration_ms, created_at)
+         VALUES (@key, @title, @indexer, @arr, @label, @verdict, @source, @message, @tracks, @audio, @bytes, @duration_ms, @created_at)`,
+      )
+      .run(row);
+  }
+
+  getRecentReleaseProbes(limit: number): ReleaseProbeRow[] {
+    return this.db
+      .prepare('SELECT * FROM release_probes ORDER BY created_at DESC LIMIT ?')
+      .all(limit) as ReleaseProbeRow[];
+  }
+
+  deleteReleaseProbes(olderThan: number | null): number {
+    return olderThan === null
+      ? this.db.prepare('DELETE FROM release_probes').run().changes
+      : this.db.prepare('DELETE FROM release_probes WHERE created_at < ?').run(olderThan).changes;
+  }
+
+  releaseProbeCounts(since: number): Array<{ verdict: string; n: number }> {
+    return this.db
+      .prepare('SELECT verdict, COUNT(*) AS n FROM release_probes WHERE created_at >= ? GROUP BY verdict')
+      .all(since) as Array<{ verdict: string; n: number }>;
+  }
+
+  /** Adds one NZB download for today and returns today's count for that indexer. */
+  countNzbDownload(day: string, indexer: string, add: number): number {
+    if (add) {
+      this.db
+        .prepare(
+          `INSERT INTO release_nzb_usage (day, indexer, count) VALUES (?, ?, ?)
+           ON CONFLICT(day, indexer) DO UPDATE SET count = count + excluded.count`,
+        )
+        .run(day, indexer, add);
+    }
+    const row = this.db
+      .prepare('SELECT count FROM release_nzb_usage WHERE day = ? AND indexer = ?')
+      .get(day, indexer) as { count: number } | undefined;
+    return row?.count ?? 0;
   }
 
   // Settings methods
