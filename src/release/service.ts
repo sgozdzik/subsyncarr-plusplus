@@ -5,7 +5,7 @@ import { getScanConfig } from '../config';
 import { GroupStats, groupStats, plLikelihood } from './likelihood';
 import { matchReleases } from './srtMatch';
 import { mapToLocal } from './webhook';
-import { TOKENS, NewznabItem, parseNewznabItems, releaseKey, rewriteTitles } from './newznab';
+import { TOKENS, NewznabItem, distinctGuids, parseNewznabItems, releaseKey, rewriteTitles } from './newznab';
 import { NntpPool } from './nntp';
 import { ProbeResult, Verdict, probeNzb, subtitlesFromIndexer, verdictFromTracks } from './probe';
 import { ReleaseCheckSettings } from './settings';
@@ -591,7 +591,7 @@ export class ReleaseCheckService {
         stats.txt!++;
       }
     });
-    return { xml: rewriteTitles(xml, items, tokens), stats };
+    return { xml: distinctGuids(rewriteTitles(xml, items, tokens)), stats };
   }
 
   // ------------------------------------------------------------ UI

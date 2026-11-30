@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SubsyncarrPlusDatabase } from '../database';
-import { parseNewznabItems, releaseKey, tagTitle } from '../release/newznab';
+import { distinctGuids, parseNewznabItems, releaseKey, tagTitle } from '../release/newznab';
 import { ProbeResult } from '../release/probe';
 import { ReleaseCheckService } from '../release/service';
 import { ReleaseCheckSettings } from '../release/settings';
@@ -56,6 +56,18 @@ describe('tagTitle', () => {
       size: 1000,
     });
     expect(releaseKey('A.S01E01 - X.nzb')).toBe('a.s01e01.x');
+  });
+});
+
+describe('distinctGuids', () => {
+  it('marks every GUID once, plain or CDATA, keeping a fragment readable', () => {
+    const xml =
+      '<item><guid isPermaLink="true">https://x/details/1</guid></item><item><guid><![CDATA[abc]]></guid></item><item><guid>https://x/d/2#c</guid></item>';
+    const once = distinctGuids(xml);
+    expect(once).toBe(
+      '<item><guid isPermaLink="true">https://x/details/1#pl-check</guid></item><item><guid><![CDATA[abc#pl-check]]></guid></item><item><guid>https://x/d/2#c-pl-check</guid></item>',
+    );
+    expect(distinctGuids(once)).toBe(once);
   });
 });
 
@@ -131,7 +143,11 @@ describe('ReleaseCheckService', () => {
     expect(titles[1]).toBe('Show.S01E01.1080p.ATVP.WEB-DL.PLSUBS-BBB');
     expect(titles.filter((t) => /PLSUBS|PLPGS/.test(t))).toHaveLength(1);
     // The rest of the document is untouched.
-    expect(first.xml.replace('.PLSUBS', '')).toBe(xml);
+    expect(first.xml.replace('.PLSUBS', '').replace(/#pl-check/g, '')).toBe(xml);
+    // Our copy of each release has its own GUID, so the backup indexers' copy cannot hide it.
+    expect(parseNewznabItems(first.xml).map((i) => i.guid)).toEqual(
+      [0, 1, 2, 3, 4].map((i) => `https://indexer.test/details/${i}#pl-check`),
+    );
 
     // Second request: known answers are used, the German 1080p gets its turn, 720p still not.
     const second = await service.transform('sonarr', 'geek', xml);
@@ -200,7 +216,7 @@ describe('ReleaseCheckService', () => {
     const xml = rss(['Slow.S01E01-X']);
     const answer = await service.transform('sonarr', 'geek', xml);
     expect(answer.stats.pending).toBe(1);
-    expect(answer.xml).toBe(xml);
+    expect(answer.xml.replace(/#pl-check/g, '')).toBe(xml);
     finish(result('pl'));
     await new Promise((r) => setTimeout(r, 10));
     expect(db.getReleaseProbe('slow.s01e01.x')?.verdict).toBe('pl');

@@ -93,6 +93,28 @@ export function rewriteTitles(xml: string, items: NewznabItem[], tokens: Map<num
   return out + xml.slice(last);
 }
 
+/**
+ * Sonarr and Radarr keep one result per GUID across indexers. The backup indexers point at the same
+ * sites without this proxy and answer sooner, so their untagged copy won and hid PLSUBS/TXTSUBS.
+ * A fixed marker on our GUIDs keeps both copies; the custom format scores then pick the tagged one.
+ */
+export const GUID_MARKER = 'pl-check';
+
+export function distinctGuids(xml: string): string {
+  return xml.replace(/(<guid\b[^>]*>)([\s\S]*?)(<\/guid>)/gi, (whole, open: string, value: string, close: string) => {
+    if (value.includes(GUID_MARKER)) {
+      return whole;
+    }
+    const mark = (v: string) => `${v}${v.includes('#') ? '-' : '#'}${GUID_MARKER}`;
+    const cdata = /^(\s*<!\[CDATA\[)([\s\S]*?)(\]\]>\s*)$/.exec(value);
+    if (cdata) {
+      return `${open}${cdata[1]}${mark(cdata[2].trim())}${cdata[3]}${close}`;
+    }
+    const trimmed = value.trim();
+    return trimmed ? `${open}${mark(trimmed)}${close}` : whole;
+  });
+}
+
 /** Key under which a release's check is remembered (same release on two indexers shares it). */
 export function releaseKey(title: string): string {
   return title
