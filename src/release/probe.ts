@@ -50,7 +50,11 @@ export function verdictFromTracks(tracks: SubtitleTrack[]): Verdict {
   if (full.some((t) => t.text)) {
     return 'pl';
   }
-  return full.length ? 'pl-image' : 'no-pl';
+  if (full.length) {
+    return 'pl-image';
+  }
+  // Tracks without a language or a name (re-encodes often drop them) may be Polish: cannot tell.
+  return tracks.some((t) => ['und', ''].includes(t.language) && !t.name) ? 'unknown' : 'no-pl';
 }
 
 function describeTracks(tracks: SubtitleTrack[]): string {

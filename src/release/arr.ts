@@ -22,6 +22,8 @@ interface QualityProfile {
   id: number;
   upgradeAllowed: boolean;
   minFormatScore: number;
+  /** Radarr: required language id (-1 any, -2 the movie's original language); Sonarr: null. */
+  language: number | null;
   /** quality id -> position (higher is better); only allowed qualities. */
   allowed: Map<number, number>;
 }
@@ -65,10 +67,15 @@ export class ArrClient {
 
   private async profile(id: number): Promise<QualityProfile | null> {
     if (!this.profiles || Date.now() - this.profiles.at > PROFILE_TTL_MS) {
-      const list =
-        await this.get<Array<{ id: number; upgradeAllowed: boolean; minFormatScore: number; items: ProfileItem[] }>>(
-          'qualityprofile',
-        );
+      const list = await this.get<
+        Array<{
+          id: number;
+          upgradeAllowed: boolean;
+          minFormatScore: number;
+          items: ProfileItem[];
+          language?: { id: number };
+        }>
+      >('qualityprofile');
       const byId = new Map<number, QualityProfile>();
       for (const p of list) {
         const allowed = new Map<number, number>();
@@ -78,7 +85,13 @@ export class ArrClient {
             ids.forEach((id) => allowed.set(id, position));
           }
         });
-        byId.set(p.id, { id: p.id, upgradeAllowed: p.upgradeAllowed, minFormatScore: p.minFormatScore ?? 0, allowed });
+        byId.set(p.id, {
+          id: p.id,
+          upgradeAllowed: p.upgradeAllowed,
+          minFormatScore: p.minFormatScore ?? 0,
+          allowed,
+          language: p.language ? p.language.id : null,
+        });
       }
       this.profiles = { at: Date.now(), byId };
     }
@@ -128,6 +141,12 @@ export class ArrClient {
     if (movie.hasFile && !profile?.upgradeAllowed) {
       return not('movie already has a file', label);
     }
+    // Radarr rejects releases in another language than the profile's ("English is wanted, but found French").
+    const required = profile?.language === -2 ? movie.originalLanguage?.id ?? null : profile?.language ?? null;
+    const languages = (parsed.languages || []).map((l) => l.id);
+    if (required !== null && required >= 0 && languages.length && !languages.includes(required)) {
+      return not('language not wanted in the profile', label);
+    }
     return this.judge(profile, quality, score, label, `m${movie.id}`);
   }
 
@@ -158,6 +177,16 @@ interface ParseResponse {
   parsedMovieInfo?: { quality?: { quality?: { id: number } } };
   series?: { id: number; title: string; monitored: boolean; qualityProfileId: number };
   episodes?: Array<{ id: number; seasonNumber: number; episodeNumber: number; hasFile: boolean; monitored: boolean }>;
-  movie?: { id: number; title: string; year?: number; monitored: boolean; hasFile: boolean; qualityProfileId: number };
+  movie?: {
+    id: number;
+    title: string;
+    year?: number;
+    monitored: boolean;
+    hasFile: boolean;
+    qualityProfileId: number;
+    originalLanguage?: { id: number };
+  };
+  /** Languages the app assumes for the release (unknown means the original language). */
+  languages?: Array<{ id: number; name: string }>;
   customFormatScore?: number;
 }

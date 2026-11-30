@@ -190,3 +190,48 @@ describe('ReleaseCheckService', () => {
     expect(parseNewznabItems(out.xml)[0].title).toBe('Show.S01E01.PLSUBS-GRP');
   });
 });
+
+describe('ArrClient (Radarr)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('leaves out releases in a language the profile does not want', async () => {
+    const { ArrClient } = await import('../release/arr');
+    const client = new ArrClient('radarr', { url: 'http://radarr.test', apiKey: 'k' });
+    const profile = [
+      {
+        id: 6,
+        upgradeAllowed: false,
+        minFormatScore: 0,
+        language: { id: 1, name: 'English' },
+        items: [{ quality: { id: 3 }, allowed: true }],
+      },
+    ];
+    const parse = (languageId: number) => ({
+      title: 't',
+      parsedMovieInfo: { quality: { quality: { id: 3 } } },
+      movie: {
+        id: 1,
+        title: 'Film',
+        year: 2024,
+        monitored: true,
+        hasFile: false,
+        qualityProfileId: 6,
+        originalLanguage: { id: 2 },
+      },
+      languages: [{ id: languageId, name: '' }],
+      customFormatScore: 0,
+    });
+    let language = 2;
+    jest.spyOn(global, 'fetch').mockImplementation(
+      async (url) =>
+        new Response(JSON.stringify(String(url).includes('qualityprofile') ? profile : parse(language)), {
+          status: 200,
+        }),
+    );
+    expect((await client.relevance('Film.2024.FRENCH.1080p.WEB-DL-X')).reason).toBe(
+      'language not wanted in the profile',
+    );
+    language = 1;
+    expect((await client.relevance('Film.2024.1080p.WEB-DL-X')).wanted).toBe(true);
+  });
+});

@@ -151,6 +151,8 @@ describe('containers', () => {
     // The Polish track is forced only, so it does not count.
     expect(verdictFromTracks(result.tracks)).toBe('no-pl');
     expect(verdictFromTracks(result.tracks.map((t) => ({ ...t, forced: false })))).toBe('pl');
+    // Tracks with no language and no name could be anything.
+    expect(verdictFromTracks(result.tracks.map((t) => ({ ...t, language: 'und', name: '' })))).toBe('unknown');
   });
 
   it('asks for more data when the start of the file is cut short', () => {
