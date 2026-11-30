@@ -177,4 +177,16 @@ describe('ReleaseCheckService', () => {
     expect(probe).not.toHaveBeenCalled();
     expect(parseNewznabItems(out.xml)[0].title).toBe('Movie.2024.1080p.PLSUBS-GRP');
   });
+
+  it('does not trust an indexer "subs" attribute without Polish: the release is checked', async () => {
+    wantedBy({ 'Show.S01E01-GRP': { item: 'e', rank: 1 } });
+    const xml = rss(['Show.S01E01-GRP']).replace(
+      '<newznab:attr name="category" value="5040"/>',
+      '<newznab:attr name="subs" value="Turkish"/>',
+    );
+    const probe = jest.spyOn(service, 'probeLink').mockResolvedValue(result('pl'));
+    const out = await service.transform('sonarr', 'geek', xml);
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(parseNewznabItems(out.xml)[0].title).toBe('Show.S01E01.PLSUBS-GRP');
+  });
 });

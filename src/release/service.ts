@@ -311,9 +311,13 @@ export class ReleaseCheckService {
         stats.cached++;
         return;
       }
-      if (item.attrs.subs) {
-        const tracks = subtitlesFromIndexer(item.attrs.subs);
-        const verdict = verdictFromTracks(tracks);
+      // Some indexers send a "subs" attribute, but it can be incomplete (NZBgeek lists one, seemingly
+      // random, language): trust it only when it names Polish, otherwise look inside.
+      const fromIndexer = item.attrs.subs ? subtitlesFromIndexer(item.attrs.subs) : [];
+      const indexerVerdict = verdictFromTracks(fromIndexer);
+      if (indexerVerdict === 'pl' || indexerVerdict === 'pl-image') {
+        const tracks = fromIndexer;
+        const verdict = indexerVerdict;
         verdicts.set(index, verdict);
         this.save(
           releaseKey(item.title),
