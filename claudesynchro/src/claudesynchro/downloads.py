@@ -47,8 +47,13 @@ def download_error(what: str, err: BaseException) -> SetupError:
 
 
 def hf_file(repo: str, filename: str, cache_dir: Path) -> str:
+    """The cached copy when there is one (no request to the Hub on every run), else a download."""
     from huggingface_hub import hf_hub_download
 
+    try:
+        return hf_hub_download(repo, filename, cache_dir=str(cache_dir), local_files_only=True)
+    except Exception:  # noqa: BLE001 - not cached yet
+        pass
     try:
         return hf_hub_download(repo, filename, cache_dir=str(cache_dir))
     except Exception as err:  # noqa: BLE001 - network, TLS, disk: all mean "cannot run here"
@@ -61,6 +66,10 @@ def whisper_model(name: str, cache_dir: Path) -> str:
         return name
     from faster_whisper.utils import download_model
 
+    try:
+        return download_model(name, cache_dir=str(cache_dir), local_files_only=True)
+    except Exception:  # noqa: BLE001 - not cached yet
+        pass
     try:
         return download_model(name, cache_dir=str(cache_dir))
     except Exception as err:  # noqa: BLE001

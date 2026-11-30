@@ -44,3 +44,25 @@ def test_failed_download_is_a_setup_error_with_a_hint(monkeypatch):
 def test_setup_error_has_its_own_exit_code():
     assert Outcome("setup_error", "x").exit_code == 4
     assert Outcome("error", "x").exit_code == 1
+
+
+def test_hf_file_uses_the_cache_before_the_hub(tmp_path, monkeypatch):
+    import huggingface_hub
+
+    from claudesynchro.downloads import hf_file
+
+    calls = []
+
+    def fake(repo, filename, cache_dir=None, local_files_only=False):
+        calls.append(local_files_only)
+        if local_files_only and not (tmp_path / "cached").exists():
+            raise FileNotFoundError("not cached")
+        return str(tmp_path / filename)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake)
+    assert hf_file("r/m", "model.onnx", tmp_path).endswith("model.onnx")
+    assert calls == [True, False]
+    (tmp_path / "cached").touch()
+    calls.clear()
+    hf_file("r/m", "model.onnx", tmp_path)
+    assert calls == [True]
