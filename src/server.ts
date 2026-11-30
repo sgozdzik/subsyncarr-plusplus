@@ -511,6 +511,13 @@ export class SubsyncarrPlusServer {
         return this.arrLibrary ? this.arrLibrary.calendar(days) : { entries: [], errors: [] };
       }),
     );
+    this.app.get(
+      '/api/arr/recent',
+      handle(async (req) => {
+        const days = Math.min(60, Math.max(1, parseInt(String(req.query.days ?? '14'), 10) || 14));
+        return this.arrLibrary ? this.arrLibrary.recent(days) : { imports: [], queue: [], errors: [] };
+      }),
+    );
     this.app.post(
       '/api/arr/releases',
       handle(async (req) => {

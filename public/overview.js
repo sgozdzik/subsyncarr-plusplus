@@ -50,13 +50,15 @@
   // ------------------------------------------------------------------ data
 
   async function refresh() {
-    const [subs, releases, library, config, calendar] = await Promise.allSettled([
+    const [subs, releases, library, config, calendar, recent] = await Promise.allSettled([
       api('/api/subtitles'),
       api('/api/releases'),
       api('/api/library'),
       api('/api/config'),
       api('/api/arr/calendar?days=7'),
+      api('/api/arr/recent?days=14'),
     ]);
+    state.recent = recent.status === 'fulfilled' ? recent.value : null;
     state.calendar = calendar.status === 'fulfilled' ? calendar.value : null;
     state.subs = subs.status === 'fulfilled' ? subs.value : null;
     state.releases = releases.status === 'fulfilled' ? releases.value : null;
@@ -600,6 +602,13 @@
           .join(', ')} · <a href="/library">Library</a>`,
       });
     }
+    for (const q of (state.recent?.queue || []).filter((x) => /blocked|failed/i.test(x.state))) {
+      items.push({
+        level: 'bad',
+        title: `${esc(q.title)}: ${q.state === 'importBlocked' ? 'downloaded, but not imported' : 'download failed'}`,
+        sub: `${esc(q.message || q.release)} · ${q.kind === 'sonarr' ? 'Sonarr' : 'Radarr'} → Activity → Queue`,
+      });
+    }
     const counts = rel?.counts7d || {};
     const checked = Object.values(counts).reduce((a, b) => a + b, 0);
     if (checked >= 10 && (counts.unknown || 0) / checked > 0.4) {
@@ -651,6 +660,77 @@
         .join('') || '<p class="empty">Nothing scheduled.</p>';
   }
 
+  /** Polish subtitles of an imported file, from what we know about it now. */
+  function plStatus(entry, videos) {
+    if (/(^|[^A-Za-z0-9])PLSUBS([^A-Za-z0-9]|$)/.test(entry.release)) {
+      return '<span class="chip ok">PL inside (PLSUBS)</span>';
+    }
+    const v = entry.localPath && videos.get(entry.localPath);
+    if (!v) {
+      return '<span class="chip">file replaced since</span>';
+    }
+    const st = v.state || {};
+    if (v.target !== 'no') {
+      return `<span class="chip ok">PL subtitles${st.provider ? ` · ${esc(st.provider)}` : ''}</span>`;
+    }
+    if (st.status === 'embedded') {
+      return '<span class="chip ok">PL inside</span>';
+    }
+    if (st.ignored) {
+      return '<span class="chip">ignored</span>';
+    }
+    if (st.status === 'not-found') {
+      return `<span class="chip warn">no PL yet${st.next_search ? ` · retry ${when(st.next_search)}` : ''}</span>`;
+    }
+    return '<span class="chip info">searching for PL</span>';
+  }
+
+  function renderRecent() {
+    const el = document.getElementById('recent');
+    const data = state.recent;
+    if (!data) {
+      el.innerHTML = '<p class="empty">Sonarr/Radarr not reachable.</p>';
+      return;
+    }
+    const videos = new Map((state.subs?.videos || []).map((v) => [v.path, v]));
+    const STATE = {
+      downloading: ['downloading', 'info'],
+      importPending: ['waiting to import', 'info'],
+      importing: ['importing', 'info'],
+      importBlocked: ['import blocked', 'bad'],
+      failedPending: ['download failed', 'bad'],
+      imported: ['imported', 'ok'],
+    };
+    const poster = (kind, id) =>
+      id
+        ? `<img class="poster" loading="lazy" alt="" src="/api/arr/poster/${kind}/${id}" onerror="this.style.visibility='hidden'">`
+        : '<div class="poster"></div>';
+    const queue = data.queue.map((q) => {
+      const [label, cls] = STATE[q.state] || [q.state || 'queued', ''];
+      const pct = q.progress != null && q.state === 'downloading' ? ` ${Math.round(q.progress * 100)}%` : '';
+      return `<div class="media-row">${poster(q.kind, q.itemId)}
+        <div class="media-main"><div class="media-title">${esc(q.title)} <span class="chip ${cls}">${label}${pct}</span></div>
+          <div class="media-sub mono">${esc(q.release)}</div>
+          ${q.message ? `<div class="media-sub ${cls === 'bad' ? 'bad' : ''}">${esc(q.message)}</div>` : ''}</div>
+        <span class="feed-time">${q.eta && q.state === 'downloading' ? `ready ${when(q.eta)}` : q.added ? `grabbed ${when(q.added)}` : ''}</span>
+      </div>`;
+    });
+    const imports = data.imports.slice(0, state.recentLimit || 8).map(
+      (i) => `<div class="media-row">${poster(i.kind, i.itemId)}
+        <div class="media-main"><div class="media-title">${esc(i.title)}${i.detail ? ` <span class="faint">${esc(i.detail)}</span>` : ''}</div>
+          <div class="media-sub"><span class="chip">${esc(i.quality)}</span> ${plStatus(i, videos)}</div>
+          <div class="media-sub mono faint">${esc(i.release)}</div></div>
+        <span class="feed-time" title="${esc(formatDateTime(i.at))}">${when(i.at)}</span>
+      </div>`,
+    );
+    el.innerHTML =
+      queue.join('') + imports.join('') ||
+      `<p class="empty">Nothing imported in the last 14 days.${data.errors?.length ? ` (${esc(data.errors.join('; '))})` : ''}</p>`;
+    document.getElementById('recentMore').classList.toggle('hidden', data.imports.length <= (state.recentLimit || 8));
+    document.getElementById('recentNote').textContent =
+      `${data.imports.length} imported in 14 days${data.queue.length ? ` · ${data.queue.length} in the queue` : ''}`;
+  }
+
   function renderCalendar() {
     const el = document.getElementById('calendar');
     const cal = state.calendar;
@@ -693,6 +773,7 @@
     renderAttention();
     renderUpcoming();
     renderCalendar();
+    renderRecent();
   }
 
   document.getElementById('feedFilters').addEventListener('click', (e) => {
@@ -704,6 +785,10 @@
     state.feedLimit = 20;
     document.querySelectorAll('#feedFilters .filter').forEach((b) => b.classList.toggle('active', b === btn));
     renderFeed();
+  });
+  document.querySelector('#recentMore button').addEventListener('click', () => {
+    state.recentLimit = (state.recentLimit || 8) + 20;
+    renderRecent();
   });
   document.querySelector('#feedMore button').addEventListener('click', () => {
     state.feedLimit += 30;

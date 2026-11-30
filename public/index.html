@@ -70,8 +70,24 @@
         <div class="pipeline" id="pipeline"><p class="empty">Loading…</p></div>
       </section>
 
+      <section id="missingSection">
+        <div class="section-header">
+          <h2>Without Polish subtitles</h2>
+          <span class="muted small" id="missingNote"></span>
+        </div>
+        <div id="missingList" class="media-list"><p class="empty">Loading…</p></div>
+      </section>
+
       <div class="overview-grid">
         <div>
+          <section>
+            <div class="section-header">
+              <h2>Recently added</h2>
+              <span class="muted small" id="recentNote">from Sonarr and Radarr, last 14 days</span>
+            </div>
+            <div id="recent" class="media-list"><p class="empty">Loading…</p></div>
+            <div class="feed-more hidden" id="recentMore"><button class="btn btn-ghost btn-sm">Show more</button></div>
+          </section>
           <section>
             <div class="section-header">
               <h2>Activity</h2>
@@ -192,5 +208,6 @@
     <script src="/common.js"></script>
     <script src="/overview.js"></script>
     <script src="/app.js"></script>
+    <script src="/missing.js"></script>
   </body>
 </html>

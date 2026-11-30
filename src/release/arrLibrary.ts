@@ -63,6 +63,62 @@ export interface CalendarEntry {
   plLikely: string | null;
 }
 
+export interface RecentImport {
+  kind: ArrKind;
+  itemId: number;
+  at: number;
+  title: string;
+  detail: string;
+  quality: string;
+  release: string;
+  /** The imported file under our scan paths (null when it is not there, e.g. replaced since). */
+  localPath: string | null;
+}
+
+export interface QueueEntry {
+  kind: ArrKind;
+  itemId: number | null;
+  title: string;
+  release: string;
+  /** downloading, importPending, importBlocked, failedPending… */
+  state: string;
+  status: string;
+  message: string;
+  progress: number | null;
+  eta: number | null;
+  added: number | null;
+}
+
+interface HistoryResource {
+  date: string;
+  sourceTitle?: string;
+  quality?: { quality?: { name?: string } };
+  data?: Record<string, string>;
+  seriesId?: number;
+  movieId?: number;
+  series?: { title?: string };
+  episode?: { seasonNumber: number; episodeNumber: number; title?: string };
+  movie?: { title?: string; year?: number };
+}
+
+interface QueueResource {
+  title?: string;
+  size?: number;
+  sizeleft?: number;
+  estimatedCompletionTime?: string;
+  added?: string;
+  trackedDownloadState?: string;
+  trackedDownloadStatus?: string;
+  status?: string;
+  errorMessage?: string;
+  statusMessages?: Array<{ title?: string; messages?: string[] }>;
+  seriesId?: number;
+  movieId?: number;
+  series?: { title?: string };
+  episode?: { seasonNumber: number; episodeNumber: number };
+  movie?: { title?: string; year?: number };
+}
+
 interface SeriesResource {
   id: number;
   title: string;
@@ -372,6 +428,74 @@ export class ArrLibrary {
     ]);
     entries.sort((a, b) => a.at - b.at);
     return { entries, errors };
+  }
+
+  /** What Sonarr/Radarr imported lately, and what is downloading or stuck in their queues. */
+  async recent(days = 14): Promise<{ imports: RecentImport[]; queue: QueueEntry[]; errors: string[] }> {
+    const since = new Date(Date.now() - days * 86400000).toISOString();
+    const roots = this.roots();
+    const imports: RecentImport[] = [];
+    const queue: QueueEntry[] = [];
+    const errors: string[] = [];
+    const code = (e?: { seasonNumber: number; episodeNumber: number }) =>
+      e ? `S${String(e.seasonNumber).padStart(2, '0')}E${String(e.episodeNumber).padStart(2, '0')}` : '';
+    const jobs: Array<Promise<unknown>> = [];
+    for (const kind of ['sonarr', 'radarr'] as const) {
+      const client = this.configured(kind);
+      if (!client) {
+        continue;
+      }
+      const include = kind === 'sonarr' ? 'includeSeries=true&includeEpisode=true' : 'includeMovie=true';
+      jobs.push(
+        client
+          .get<HistoryResource[]>(`history/since?date=${since}&eventType=downloadFolderImported&${include}`, 20000)
+          .then((list) =>
+            list.forEach((h) => {
+              const importedPath = h.data?.importedPath || '';
+              imports.push({
+                kind,
+                itemId: (kind === 'sonarr' ? h.seriesId : h.movieId) ?? 0,
+                at: Date.parse(h.date),
+                title:
+                  kind === 'sonarr'
+                    ? h.series?.title || 'Episode'
+                    : `${h.movie?.title || 'Movie'}${h.movie?.year ? ` (${h.movie.year})` : ''}`,
+                detail: kind === 'sonarr' ? `${code(h.episode)}${h.episode?.title ? ` · ${h.episode.title}` : ''}` : '',
+                quality: h.quality?.quality?.name || '',
+                release: h.sourceTitle || '',
+                localPath: importedPath ? mapToLocal(importedPath, roots) : null,
+              });
+            }),
+          )
+          .catch((e: Error) => errors.push(e.message)),
+        client
+          .get<{ records?: QueueResource[] }>(`queue?pageSize=100&${include}`, 20000)
+          .then((page) =>
+            (page.records || []).forEach((q) => {
+              const messages = (q.statusMessages || []).flatMap((m) => m.messages || []);
+              queue.push({
+                kind,
+                itemId: (kind === 'sonarr' ? q.seriesId : q.movieId) ?? null,
+                title:
+                  kind === 'sonarr'
+                    ? `${q.series?.title || 'Episode'} ${code(q.episode)}`.trim()
+                    : `${q.movie?.title || 'Movie'}${q.movie?.year ? ` (${q.movie.year})` : ''}`,
+                release: q.title || '',
+                state: q.trackedDownloadState || q.status || '',
+                status: q.trackedDownloadStatus || '',
+                message: [q.errorMessage, ...messages].filter(Boolean).join(' '),
+                progress: q.size ? Math.max(0, Math.min(1, 1 - (q.sizeleft ?? 0) / q.size)) : null,
+                eta: q.estimatedCompletionTime ? Date.parse(q.estimatedCompletionTime) : null,
+                added: q.added ? Date.parse(q.added) : null,
+              });
+            }),
+          )
+          .catch((e: Error) => errors.push(e.message)),
+      );
+    }
+    await Promise.all(jobs);
+    imports.sort((a, b) => b.at - a.at);
+    return { imports: imports.slice(0, 60), queue, errors };
   }
 
   // ---------------------------------------------------------------- release with Polish subtitles
