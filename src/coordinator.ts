@@ -21,6 +21,20 @@ export function resolveEngines(requested?: string[]): string[] {
   return ALL_ENGINES.filter((engine) => requested.includes(engine));
 }
 
+export interface FileActivity {
+  srtPath: string;
+  engine: string;
+  /** When the current engine started on this file. */
+  startedAt: number;
+  /** Last line the engine printed, and when (a long silence may mean it is stuck). */
+  line: string;
+  at: number;
+  /** Last percentage the engine printed (0-100), null when it prints none. */
+  percent: number | null;
+}
+
+const ACTIVITY_EVERY_MS = 1000;
+
 export class ProcessingCoordinator {
   private processingPromise: Promise<void> | null = null;
   private currentEngines: string[] = getEnabledEngines();
@@ -29,6 +43,10 @@ export class ProcessingCoordinator {
   private currentRunId: string | null = null;
   private stopRequested: boolean = false;
   private queue: RunRequest[] = [];
+  /** What each file in the run is doing right now (last output line, progress), for the Overview. */
+  private activity = new Map<string, FileActivity>();
+  private activitySent = new Map<string, number>();
+  private activityTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private engine: ProcessingEngine,
@@ -65,7 +83,26 @@ export class ProcessingCoordinator {
       }
     });
 
+    this.engine.on('file:activity', ({ srtPath, engine, line }: { srtPath: string; engine: string; line: string }) => {
+      const now = Date.now();
+      const previous = this.activity.get(srtPath);
+      const sameEngine = previous && previous.engine === engine;
+      // tqdm and similar bars: "42%|████" — the last number before % is the progress.
+      const matches = [...line.matchAll(/(\d{1,3}(?:\.\d+)?)\s?%/g)];
+      const percent = matches.length ? Math.min(100, Number(matches[matches.length - 1][1])) : null;
+      this.setActivity({
+        srtPath,
+        engine,
+        startedAt: sameEngine ? previous.startedAt : now,
+        line: line.replace(/\s+/g, ' ').trim().slice(0, 300),
+        at: now,
+        percent: percent ?? (sameEngine ? previous.percent : null),
+      });
+    });
+
     this.engine.on('file:engine_started', ({ srtPath, engine }: { srtPath: string; engine: string }) => {
+      const now = Date.now();
+      this.setActivity({ srtPath, engine, startedAt: now, line: `Starting ${engine}`, at: now, percent: null }, true);
       if (this.currentRunId) {
         this.stateManager.updateFileStatus(this.currentRunId, srtPath, 'processing', engine);
       }
@@ -97,6 +134,7 @@ export class ProcessingCoordinator {
     );
 
     this.engine.on('file:completed', ({ srtPath }: { srtPath: string }) => {
+      this.clearActivity(srtPath);
       if (this.currentRunId) {
         this.stateManager.updateFileStatus(this.currentRunId, srtPath, 'completed', null);
         this.stateManager.incrementRunCounter(this.currentRunId, 'completed');
@@ -104,6 +142,7 @@ export class ProcessingCoordinator {
     });
 
     this.engine.on('file:skipped', ({ srtPath }: { srtPath: string }) => {
+      this.clearActivity(srtPath);
       if (this.currentRunId) {
         this.stateManager.updateFileStatus(this.currentRunId, srtPath, 'skipped', null);
         this.stateManager.incrementRunCounter(this.currentRunId, 'skipped');
@@ -111,6 +150,7 @@ export class ProcessingCoordinator {
     });
 
     this.engine.on('file:no_video', ({ srtPath }: { srtPath: string }) => {
+      this.clearActivity(srtPath);
       if (this.currentRunId) {
         this.stateManager.updateFileStatus(this.currentRunId, srtPath, 'error', null);
         this.stateManager.incrementRunCounter(this.currentRunId, 'failed');
@@ -118,11 +158,44 @@ export class ProcessingCoordinator {
     });
 
     this.engine.on('file:failed', ({ srtPath }: { srtPath: string }) => {
+      this.clearActivity(srtPath);
       if (this.currentRunId) {
         this.stateManager.updateFileStatus(this.currentRunId, srtPath, 'error', null);
         this.stateManager.incrementRunCounter(this.currentRunId, 'failed');
       }
     });
+  }
+
+  /** Live activity of the files being processed. */
+  getActivity(): FileActivity[] {
+    return [...this.activity.values()];
+  }
+
+  /** Stores the latest state and sends it to the browsers at most once a second per file. */
+  private setActivity(entry: FileActivity, now = false): void {
+    this.activity.set(entry.srtPath, entry);
+    const send = () => {
+      this.activityTimers.delete(entry.srtPath);
+      this.activitySent.set(entry.srtPath, Date.now());
+      const latest = this.activity.get(entry.srtPath);
+      if (latest) {
+        this.stateManager.emit('file:activity', latest);
+      }
+    };
+    const wait = ACTIVITY_EVERY_MS - (Date.now() - (this.activitySent.get(entry.srtPath) ?? 0));
+    if (now || wait <= 0) {
+      clearTimeout(this.activityTimers.get(entry.srtPath));
+      send();
+    } else if (!this.activityTimers.has(entry.srtPath)) {
+      this.activityTimers.set(entry.srtPath, setTimeout(send, wait));
+    }
+  }
+
+  private clearActivity(srtPath: string): void {
+    clearTimeout(this.activityTimers.get(srtPath));
+    this.activityTimers.delete(srtPath);
+    this.activity.delete(srtPath);
+    this.activitySent.delete(srtPath);
   }
 
   /** Starts a run now, or queues it behind the run in progress (manual runs). */

@@ -59,6 +59,7 @@ def search(query: Query, providers: list, log: Log) -> tuple[list[Candidate], di
     found: dict[str, Candidate] = {}
     errors: dict[str, str] = {}
     for provider in providers:
+        log(f"Searching {provider.name}…")
         try:
             results = provider.search(query)
         except (ProviderError, HttpError) as err:
@@ -180,7 +181,9 @@ def find(
     accept = max(min_confidence, settings.min_confidence)
     prep: Prepared | None = None
     best = None  # (confidence, candidate, sub, alignment)
-    for c in pool:
+    log(f"{len(candidates)} candidate(s) found, checking up to {len(pool)} against the video")
+    for index, c in enumerate(pool, 1):
+        log(f"Candidate {index}/{len(pool)}: {c.label()}")
         entry = {"key": c.key, "provider": c.provider, "id": c.id, "label": c.label(), "rank": c.rank}
         outcome.tried.append(entry)
         try:

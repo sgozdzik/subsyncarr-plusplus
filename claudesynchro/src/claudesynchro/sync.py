@@ -80,7 +80,7 @@ def prepare(
     last_pct = [-1]
 
     def progress(fraction: float) -> None:
-        pct = int(fraction * 100) // 10 * 10
+        pct = int(fraction * 100) // 5 * 5
         if pct > last_pct[0]:
             last_pct[0] = pct
             log(f"Transcribing: {pct}%")

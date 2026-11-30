@@ -75,6 +75,7 @@ export class SubsyncarrPlusServer {
         files: currentRun ? this.stateManager.getFileResults(currentRun.id) : [],
         isRunning: this.coordinator.isRunning(),
         queued: this.coordinator.getQueue().length,
+        activity: this.coordinator.getActivity(),
       });
     });
 
@@ -619,6 +620,10 @@ export class SubsyncarrPlusServer {
       console.log(`[${new Date().toISOString()}] Broadcasting run:cancelled to ${this.clients.size} clients`);
       this.library.invalidate();
       this.broadcast({ type: 'run:cancelled', data: run });
+    });
+
+    this.stateManager.on('file:activity', (activity) => {
+      this.broadcast({ type: 'file:activity', data: activity });
     });
 
     this.stateManager.on('file:updated', ({ file, run }) => {

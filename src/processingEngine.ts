@@ -112,16 +112,20 @@ export class ProcessingEngine extends EventEmitter {
     this.log(`[${new Date().toISOString()}] All files processed`);
   }
 
-  private engineOptions(engine: string, request: RunRequest, signal: AbortSignal): EngineOptions {
+  private engineOptions(engine: string, request: RunRequest, signal: AbortSignal, srtPath: string): EngineOptions {
     return {
       timeoutMs:
         this.stateManager?.settings.engineTimeoutMs(engine) ?? (engine === 'claudesynchro' ? 3600000 : 1800000),
       signal,
       force: request.force,
-      onLog:
-        engine === 'claudesynchro'
-          ? (line) => this.log(`[${new Date().toISOString()}]   claudesynchro ${line}`)
-          : undefined,
+      // Every engine's output is shown live on the Overview; only claudesynchro's goes to the run log
+      // (the others print progress bars many times a second).
+      onLog: (line) => {
+        if (engine === 'claudesynchro') {
+          this.log(`[${new Date().toISOString()}]   claudesynchro ${line}`);
+        }
+        this.emit('file:activity', { srtPath, engine, line });
+      },
     };
   }
 
@@ -220,7 +224,7 @@ export class ProcessingEngine extends EventEmitter {
         let result: ProcessingResult;
 
         try {
-          result = await generate(srtPath, videoPath, this.engineOptions(engine, request, controller.signal));
+          result = await generate(srtPath, videoPath, this.engineOptions(engine, request, controller.signal, srtPath));
         } catch (error) {
           result = { success: false, message: error instanceof Error ? error.message : String(error) };
         }
@@ -318,7 +322,10 @@ export class ProcessingEngine extends EventEmitter {
         result = await this.subtitleSearch.findForRun(item, {
           timeoutMs: this.stateManager?.settings.engineTimeoutMs('claudesynchro') ?? 3600000,
           signal: controller.signal,
-          onLog: (line) => this.log(`[${new Date().toISOString()}]   search ${line}`),
+          onLog: (line) => {
+            this.log(`[${new Date().toISOString()}]   search ${line}`);
+            this.emit('file:activity', { srtPath, engine: SEARCH_STEP, line });
+          },
         });
       } catch (error) {
         result = { success: false, message: error instanceof Error ? error.message : String(error) };

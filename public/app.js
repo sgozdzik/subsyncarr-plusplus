@@ -4,6 +4,9 @@ class SubsyncarrPlusClient {
     this.state = { currentRun: null, files: [], isRunning: false };
     this.reconnectInterval = 3000;
     this.historyCache = {}; // Cache run data for file lookups
+    this.activity = {}; // srtPath -> what the engine is doing right now (live)
+    // Elapsed times and "last output … ago" tick every second.
+    setInterval(() => this.state.isRunning && this.renderProcessing(), 1000);
 
     this.initWebSocket();
     this.setupEventHandlers();
@@ -64,6 +67,11 @@ class SubsyncarrPlusClient {
         }
         this.render();
         break;
+      case 'file:activity':
+        this.activity[msg.data.srtPath] = msg.data;
+        this.renderProgress();
+        this.renderProcessing();
+        break;
       case 'files:cleared':
         this.state.currentRun = msg.data.currentRun;
         this.state.files = msg.data.files;
@@ -85,6 +93,7 @@ class SubsyncarrPlusClient {
     const response = await fetch('/api/status');
     const data = await response.json();
     this.state = data;
+    this.activity = Object.fromEntries((data.activity || []).map((a) => [a.srtPath, a]));
     this.render();
     this.fetchHistory();
   }
@@ -346,42 +355,25 @@ class SubsyncarrPlusClient {
 
     section.classList.remove('hidden');
 
-    // Use engine-level progress for more granular updates
-    const percent = currentRun.total_engines > 0 ? (currentRun.completed_engines / currentRun.total_engines) * 100 : 0;
+    // Engine steps done, plus how far the running engines are (from the percentages they print).
+    const partial = Object.values(this.activity).reduce((sum, a) => sum + (a.percent != null ? a.percent / 100 : 0), 0);
+    const percent =
+      currentRun.total_engines > 0
+        ? Math.min(100, ((currentRun.completed_engines + partial) / currentRun.total_engines) * 100)
+        : 0;
     document.getElementById('progressFill').style.width = `${percent}%`;
+    const done = (currentRun.completed || 0) + (currentRun.skipped || 0) + (currentRun.failed || 0);
     document.getElementById('progressText').textContent =
-      `${currentRun.completed} / ${currentRun.total_files} files (${Math.round(percent)}%)`;
+      `all files ${Math.round(percent)}% · ${done} of ${currentRun.total_files} done`;
     const source = window.UI.RUN_SOURCES[currentRun.source] || 'manual';
     document.getElementById('currentRunNote').textContent =
       `${source} run · started ${window.UI.formatRelative(currentRun.start_time)}`;
   }
 
   renderFiles() {
-    const processing = this.state.files.filter((f) => f.status === 'processing');
     const completed = this.state.files.filter((f) => ['completed', 'skipped', 'error'].includes(f.status));
 
-    // Render processing files
-    const progressHtml = processing
-      .map((file) => {
-        const engines = JSON.parse(file.engines);
-        return `
-        <div class="file-card processing">
-          <div class="file-header">
-            <div class="file-name">${this.basename(file.file_path)}</div>
-            <button class="btn-skip" onclick="client.skipFile('${file.file_path.replace(/'/g, "\\'")}')">
-              Skip
-            </button>
-          </div>
-          <div class="engine-status">
-            ${file.current_engine ? `⚙️ Working on ${file.current_engine}` : 'Starting...'}
-          </div>
-          ${this.renderEngineResults(engines, file.file_path)}
-        </div>
-      `;
-      })
-      .join('');
-
-    document.getElementById('filesInProgress').innerHTML = progressHtml;
+    this.renderProcessing();
 
     // Render completed files
     const completedHtml = completed
@@ -398,6 +390,55 @@ class SubsyncarrPlusClient {
 
     document.getElementById('completedList').innerHTML =
       completedHtml || '<p class="empty">Nothing yet. Files show up here while a run works through them.</p>';
+  }
+
+  /** Live cards of the files being worked on: step, elapsed time, progress and the engine's last output. */
+  renderProcessing() {
+    const esc = (t) => this.escapeHtml(t ?? '');
+    const run = this.state.currentRun;
+    const stepsPerFile = run && run.total_files ? Math.max(1, Math.round(run.total_engines / run.total_files)) : 1;
+    const processing = this.state.files.filter((f) => f.status === 'processing');
+    const html = processing
+      .map((file) => {
+        let engines = {};
+        try {
+          engines = JSON.parse(file.engines || '{}');
+        } catch {
+          engines = {};
+        }
+        const a = this.activity[file.file_path];
+        const engine = (a && a.engine) || file.current_engine;
+        const stepName = engine === 'search' ? 'searching subtitles' : engine ? `syncing with ${engine}` : 'starting';
+        const step = Math.min(stepsPerFile, Object.keys(engines).length + 1);
+        const elapsed = a ? window.UI.formatDuration(Date.now() - a.startedAt) : '';
+        const silentMs = a ? Date.now() - a.at : 0;
+        const silent =
+          a && silentMs > 180000
+            ? `<div class="activity-warn">No output for ${window.UI.formatDuration(silentMs)}. Long steps (transcribing a film) can be quiet, but this may be stuck; it stops by itself at the timeout.</div>`
+            : '';
+        // This file: steps done plus the running step's own percentage (when its engine prints one).
+        const stepPct = a && a.percent != null ? a.percent : null;
+        const filePct = Math.min(100, ((step - 1 + (stepPct ?? 0) / 100) / stepsPerFile) * 100);
+        const bar = `<div class="progress-wrapper step-progress"><div class="progress-bar"><div class="progress-fill" style="width:${filePct}%"></div></div><span class="progress-text">${Math.round(filePct)}%${stepPct != null ? ` · this step ${Math.round(stepPct)}%` : ''}</span></div>`;
+        return `
+        <div class="file-card processing">
+          <div class="file-header">
+            <div class="file-name">${esc(this.basename(file.file_path))}</div>
+            <button class="btn-skip" onclick="client.skipFile('${file.file_path.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')">Skip</button>
+          </div>
+          <div class="engine-status">Step ${step} of ${stepsPerFile}: <b>${esc(stepName)}</b>${elapsed ? ` · running ${elapsed}` : ''}</div>
+          ${bar}
+          ${
+            a
+              ? `<div class="activity-line"><span class="mono">${esc(a.line)}</span><span class="faint"> · ${silentMs < 5000 ? 'just now' : `${window.UI.formatDuration(silentMs)} ago`}</span></div>`
+              : ''
+          }
+          ${silent}
+          ${this.renderEngineResults(engines, file.file_path)}
+        </div>`;
+      })
+      .join('');
+    document.getElementById('filesInProgress').innerHTML = html;
   }
 
   renderEngineResults(engines, filePath) {

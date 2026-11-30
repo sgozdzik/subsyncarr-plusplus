@@ -1999,3 +1999,24 @@ a.kpi:hover {
     padding-left: 14px;
   }
 }
+
+.step-progress {
+  margin: 6px 0 8px;
+}
+.step-progress .progress-bar {
+  height: 6px;
+}
+.activity-line {
+  font-size: 12px;
+  color: var(--text-2);
+  margin-bottom: 6px;
+  word-break: break-word;
+}
+.activity-warn {
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+}
