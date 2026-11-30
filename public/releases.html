@@ -62,7 +62,7 @@
                 <input type="text" id="nntpUser" autocomplete="off" placeholder="user name" />
                 <input type="password" id="nntpPass" autocomplete="new-password" placeholder="password" />
                 <span>connections</span>
-                <input type="number" id="nntpConnections" min="1" max="20" style="width: 5em" />
+                <input type="number" id="nntpConnections" min="1" max="50" style="width: 5em" />
                 <button type="button" class="btn btn-secondary btn-sm" data-test="usenet">Save &amp; test</button>
               </div>
               <div class="muted small">Counts against your provider's connection limit together with SABnzbd.</div>
@@ -106,11 +106,13 @@
                 finish in the background)
               </div>
               <div>
-                Check up to <input type="number" id="maxPerItem" min="1" max="20" /> releases per episode/movie and
-                <input type="number" id="maxPerRequest" min="1" max="50" /> per search
+                Check up to <input type="number" id="maxPerItem" min="1" max="100" /> releases per episode/movie and
+                <input type="number" id="maxPerRequest" min="1" max="200" /> per search (only the best quality tier on
+                offer, likeliest first: MULTi/PL, Apple/Netflix/Disney+/Max/SkyShowtime WEB-DL, groups that had Polish
+                before; releases for another language market last)
               </div>
               <div>
-                At most <input type="number" id="nzbPerDay" min="1" max="1000" /> NZB downloads per indexer per day and
+                At most <input type="number" id="nzbPerDay" min="1" max="5000" /> NZB downloads per indexer per day and
                 <input type="number" id="maxMb" min="1" max="50" /> MB of articles per release
               </div>
             </div>
@@ -150,6 +152,28 @@
             </tr>
           </thead>
           <tbody id="requestRows"></tbody>
+        </table>
+      </section>
+
+      <section>
+        <div class="section-header">
+          <h2>Imports from Sonarr/Radarr</h2>
+        </div>
+        <p class="muted small">
+          Sonarr/Radarr → Settings → Connect → Webhook, triggers <em>On Import</em> and <em>On Upgrade</em>, URL
+          <code>http://subsyncarr:3000/api/hooks/arr</code>, method POST. Each imported video without Polish subtitles
+          (inside the file or next to it) is searched for subtitles right away, then synced.
+        </p>
+        <table class="details-table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>From</th>
+              <th>Import</th>
+              <th>Files</th>
+            </tr>
+          </thead>
+          <tbody id="importRows"></tbody>
         </table>
       </section>
 

@@ -108,6 +108,19 @@
           <td>${r.stats.tagged}</td><td>${formatDuration(r.ms)}</td></tr>`,
         )
         .join('') || '<tr><td colspan="9" class="muted">No searches since the last restart.</td></tr>';
+    $('importRows').innerHTML =
+      (data.imports || [])
+        .map(
+          (e) => `<tr><td class="nowrap">${formatDateTime(e.at)}</td><td>${escapeHtml(e.source)}</td>
+          <td>${escapeHtml(e.event === 'Test' ? 'test' : e.title)}</td>
+          <td class="small">${e.files
+            .map(
+              (f) =>
+                `<div class="mono">${escapeHtml((f.localPath || f.arrPath).split('/').pop())}</div><div class="muted">${escapeHtml(f.outcome)}</div>`,
+            )
+            .join('')}</td></tr>`,
+        )
+        .join('') || '<tr><td colspan="4" class="muted">No imports since the last restart.</td></tr>';
     $('probeRows').innerHTML =
       data.recent
         .map((p) => {

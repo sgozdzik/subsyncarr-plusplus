@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'fs';
+import { mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { SubsyncarrPlusDatabase } from '../database';
@@ -83,52 +83,64 @@ describe('ReleaseCheckService', () => {
     jest.restoreAllMocks();
   });
 
-  function wantedBy(titles: Record<string, { item: string; rank: number } | null>) {
+  /** rank = quality tier (higher is better). */
+  function wantedBy(titles: Record<string, { item: string; rank: number; score?: number } | null>) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     jest.spyOn(service as any, 'relevance').mockImplementation(async (...args: unknown[]) => {
       const w = titles[args[1] as string];
       return w
-        ? { wanted: true, label: w.item, itemKey: w.item, rank: w.rank, reason: 'wanted' }
-        : { wanted: false, label: '', itemKey: '', rank: 0, reason: 'not wanted' };
+        ? {
+            wanted: true,
+            label: w.item,
+            itemKey: w.item,
+            rank: w.rank * 1e6 + (w.score ?? 0),
+            tier: w.rank,
+            score: w.score ?? 0,
+            reason: 'wanted',
+          }
+        : { wanted: false, label: '', itemKey: '', rank: 0, tier: 0, score: 0, reason: 'not wanted' };
     });
   }
 
-  it('tags wanted releases with Polish subtitles, leaves the rest, and remembers the answers', async () => {
+  it('checks the best quality tier only, likeliest first, tags Polish ones and remembers the answers', async () => {
     wantedBy({
       'Show.S01E01.1080p.WEB-DL-AAA': { item: 'e1', rank: 3 },
-      'Show.S01E01.1080p.WEB-DL-BBB': { item: 'e1', rank: 2 },
-      'Show.S01E01.720p.HDTV-CCC': { item: 'e1', rank: 1 },
-      'Other.S02E02.1080p.WEB-DL-DDD': null,
+      'Show.S01E01.1080p.ATVP.WEB-DL-BBB': { item: 'e1', rank: 3 },
+      'Show.S01E01.GERMAN.1080p.WEB-DL-CCC': { item: 'e1', rank: 3 },
+      'Show.S01E01.720p.HDTV-DDD': { item: 'e1', rank: 1 },
+      'Other.S02E02.1080p.WEB-DL-EEE': null,
     });
-    const verdicts: Record<string, ProbeResult['verdict']> = { 0: 'pl', 1: 'no-pl', 2: 'pl-image' };
+    const verdicts: Record<string, ProbeResult['verdict']> = { 0: 'no-pl', 1: 'pl', 2: 'pl', 3: 'pl-image' };
     const probe = jest
       .spyOn(service, 'probeLink')
       .mockImplementation(async (link: string) => result(verdicts[link.match(/id=(\d)/)![1]]));
     const xml = rss([
       'Show.S01E01.1080p.WEB-DL-AAA',
-      'Show.S01E01.1080p.WEB-DL-BBB',
-      'Show.S01E01.720p.HDTV-CCC',
-      'Other.S02E02.1080p.WEB-DL-DDD',
+      'Show.S01E01.1080p.ATVP.WEB-DL-BBB',
+      'Show.S01E01.GERMAN.1080p.WEB-DL-CCC',
+      'Show.S01E01.720p.HDTV-DDD',
+      'Other.S02E02.1080p.WEB-DL-EEE',
     ]);
+    // One connection: checks run in the order chosen.
+    settings.update({ nntp: { connections: 1 } });
     const first = await service.transform('sonarr', 'geek', xml);
-    // maxPerItem 2: only the two best-ranked releases of the episode are checked.
-    expect(probe).toHaveBeenCalledTimes(2);
-    expect(first.stats).toMatchObject({ items: 4, wanted: 3, probed: 2, tagged: 1, pending: 0 });
+    // maxPerItem 2 of the three 1080p releases: Apple first, the German one last (left out); 720p never.
+    expect(probe.mock.calls.map((c) => c[0].match(/id=(\d)/)![1])).toEqual(['1', '0']);
+    expect(first.stats).toMatchObject({ items: 5, wanted: 4, probed: 2, tagged: 1, pending: 0 });
     const titles = parseNewznabItems(first.xml).map((i) => i.title);
-    expect(titles).toEqual([
-      'Show.S01E01.1080p.WEB-DL.PLSUBS-AAA',
-      'Show.S01E01.1080p.WEB-DL-BBB',
-      'Show.S01E01.720p.HDTV-CCC',
-      'Other.S02E02.1080p.WEB-DL-DDD',
-    ]);
+    expect(titles[1]).toBe('Show.S01E01.1080p.ATVP.WEB-DL.PLSUBS-BBB');
+    expect(titles.filter((t) => /PLSUBS|PLPGS/.test(t))).toHaveLength(1);
     // The rest of the document is untouched.
     expect(first.xml.replace('.PLSUBS', '')).toBe(xml);
 
-    // Second request (RSS again): known answers are used, the third release gets its turn.
+    // Second request: known answers are used, the German 1080p gets its turn, 720p still not.
     const second = await service.transform('sonarr', 'geek', xml);
     expect(probe).toHaveBeenCalledTimes(3);
     expect(second.stats.cached).toBe(2);
-    expect(parseNewznabItems(second.xml)[2].title).toBe('Show.S01E01.720p.HDTV.PLPGS-CCC');
+    expect(parseNewznabItems(second.xml)[2].title).toBe('Show.S01E01.GERMAN.1080p.WEB-DL.PLSUBS-CCC');
+    const third = await service.transform('sonarr', 'geek', xml);
+    expect(probe).toHaveBeenCalledTimes(3);
+    expect(parseNewznabItems(third.xml)[3].title).toBe('Show.S01E01.720p.HDTV-DDD');
   });
 
   it('answers within the time budget and finishes slow checks in the background', async () => {
@@ -233,5 +245,92 @@ describe('ArrClient (Radarr)', () => {
     );
     language = 1;
     expect((await client.relevance('Film.2024.1080p.WEB-DL-X')).wanted).toBe(true);
+  });
+});
+
+describe('release order', () => {
+  it('rates Polish markers, rich services and good groups up, foreign-market releases down', async () => {
+    const { plLikelihood, groupStats, releaseGroup } = await import('../release/likelihood');
+    expect(releaseGroup('Show.S01E01.1080p.WEB-DL.H.264-NTb')).toBe('ntb');
+    expect(releaseGroup('Show.S01E01.1080p.WEB-DL')).toBeNull();
+    const groups = groupStats([
+      { title: 'A.S01E01-NTb', verdict: 'pl' },
+      { title: 'B.S01E01-NTb', verdict: 'pl' },
+      { title: 'A.S01E01-LuCY', verdict: 'no-pl' },
+      { title: 'B.S01E01-LuCY', verdict: 'no-pl' },
+    ]);
+    const l = (t: string) => plLikelihood(t, groups);
+    expect(l('Show.S01E01.MULTi.1080p.WEB-DL-X')).toBeGreaterThan(l('Show.S01E01.1080p.WEB-DL-X'));
+    expect(l('Show.S01E01.1080p.ATVP.WEB-DL-X')).toBeGreaterThan(l('Show.S01E01.1080p.AMZN.WEB-DL-X'));
+    expect(l('Show.S01E01.GERMAN.1080p.WEB-DL-X')).toBeLessThan(l('Show.S01E01.1080p.WEB-DL-X'));
+    expect(l('Show.S01E01.1080p.WEBRip-NTb')).toBeGreaterThan(l('Show.S01E01.1080p.WEBRip-LuCY'));
+    // "max" (HBO Max) as a word, not inside another word
+    expect(l('Show.S01E01.1080p.MAX.WEB-DL-X')).toBeGreaterThan(l('Maxwell.S01E01.1080p.WEB-DL-X'));
+  });
+});
+
+describe('Sonarr/Radarr import webhook', () => {
+  it('reads imported paths from Sonarr and Radarr events and maps them to our folders', async () => {
+    const { importedPaths, mapToLocal } = await import('../release/webhook');
+    expect(
+      importedPaths({
+        eventType: 'Download',
+        series: { title: 'Show', path: '/data/tv/Show' },
+        episodeFile: { relativePath: 'Season 01/Show - S01E01.mkv' },
+      }),
+    ).toEqual(['/data/tv/Show/Season 01/Show - S01E01.mkv']);
+    expect(
+      importedPaths({
+        eventType: 'Download',
+        movie: { title: 'Film', folderPath: '/movies/Film (2024)' },
+        movieFile: { path: '/movies/Film (2024)/Film.mkv', relativePath: 'Film.mkv' },
+      }),
+    ).toEqual(['/movies/Film (2024)/Film.mkv']);
+    const existing = new Set(['/tv/Show/Season 01/Show - S01E01.mkv', '/movies/Film (2024)/Film.mkv']);
+    const exists = (p: string) => existing.has(p);
+    expect(mapToLocal('/data/tv/Show/Season 01/Show - S01E01.mkv', ['/movies', '/tv'], exists)).toBe(
+      '/tv/Show/Season 01/Show - S01E01.mkv',
+    );
+    expect(mapToLocal('/movies/Film (2024)/Film.mkv', ['/movies', '/tv'], exists)).toBe('/movies/Film (2024)/Film.mkv');
+    expect(mapToLocal('/elsewhere/Nope.mkv', ['/movies', '/tv'], exists)).toBeNull();
+  });
+
+  it('queues a search for an imported video without Polish subtitles next to it', async () => {
+    const { ArrImportHandler } = await import('../release/importHandler');
+    const dir = mkdtempSync(join(tmpdir(), 'sspp-hook-'));
+    const video = join(dir, 'Show - S01E01.mkv');
+    const withSubs = join(dir, 'Show - S01E02.mkv');
+    writeFileSync(video, 'x');
+    writeFileSync(withSubs, 'x');
+    const prev = process.env.SCAN_PATHS;
+    process.env.SCAN_PATHS = dir;
+    const queueFind = jest.fn().mockResolvedValue({ runId: 'r1' });
+    const library = {
+      invalidate: jest.fn(),
+      get: jest.fn().mockResolvedValue({
+        videos: [
+          { path: video, target: 'no' },
+          { path: withSubs, target: 'yes' },
+        ],
+      }),
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const handler = new ArrImportHandler({ queueFind } as any, library as any, 60000);
+    expect(handler.receive({ eventType: 'Test' }, 'Sonarr').accepted).toBe(true);
+    handler.receive(
+      {
+        eventType: 'Download',
+        series: { title: 'Show', path: '/data/tv/' + dir.split('/').pop() },
+        episodeFiles: [{ relativePath: 'Show - S01E01.mkv' }, { relativePath: 'Show - S01E02.mkv' }],
+      },
+      'Sonarr',
+    );
+    await handler.process(handler.events[0]);
+    process.env.SCAN_PATHS = prev;
+    expect(queueFind).toHaveBeenCalledWith([video], { source: 'subtitles-auto' });
+    expect(handler.events[0].files.map((f) => f.outcome)).toEqual([
+      'search queued (skipped if Polish subtitles are inside the file)',
+      'already has Polish subtitles next to it',
+    ]);
   });
 });

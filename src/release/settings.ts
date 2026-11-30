@@ -51,10 +51,10 @@ const NUMBERS: Record<
   'budgetSeconds' | 'maxPerItem' | 'maxPerRequest' | 'nzbPerDay' | 'maxMegabytes',
   [string, number, number, number]
 > = {
-  budgetSeconds: ['rc_budget_seconds', 5, 90, 40],
-  maxPerItem: ['rc_max_per_item', 1, 20, 5],
-  maxPerRequest: ['rc_max_per_request', 1, 50, 12],
-  nzbPerDay: ['rc_nzb_per_day', 1, 1000, 60],
+  budgetSeconds: ['rc_budget_seconds', 5, 90, 80],
+  maxPerItem: ['rc_max_per_item', 1, 100, 50],
+  maxPerRequest: ['rc_max_per_request', 1, 200, 60],
+  nzbPerDay: ['rc_nzb_per_day', 1, 5000, 1000],
   maxMegabytes: ['rc_max_mb', 1, 50, 6],
 };
 
@@ -91,7 +91,7 @@ export class ReleaseCheckSettings {
         ssl: this.str('rc_nntp_ssl', '1') === '1',
         username: this.str('rc_nntp_user'),
         password: this.str('rc_nntp_pass'),
-        connections: Math.min(20, Math.max(1, parseInt(this.str('rc_nntp_connections', '4'), 10) || 4)),
+        connections: Math.min(50, Math.max(1, parseInt(this.str('rc_nntp_connections', '4'), 10) || 4)),
       },
       sonarr: { url: this.str('rc_sonarr_url'), apiKey: this.str('rc_sonarr_key') },
       radarr: { url: this.str('rc_radarr_url'), apiKey: this.str('rc_radarr_key') },
@@ -169,8 +169,8 @@ export class ReleaseCheckSettings {
       secret('rc_nntp_pass', n.password, 'Usenet password');
       if (n.connections !== undefined) {
         const c = Number(n.connections);
-        if (!Number.isInteger(c) || c < 1 || c > 20) {
-          throw new Error('Connections must be a whole number between 1 and 20');
+        if (!Number.isInteger(c) || c < 1 || c > 50) {
+          throw new Error('Connections must be a whole number between 1 and 50');
         }
         set('rc_nntp_connections', String(c));
       }

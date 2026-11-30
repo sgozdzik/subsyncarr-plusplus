@@ -15,6 +15,10 @@ export interface Relevance {
   itemKey: string;
   /** Higher is better: position of the quality in the profile, then custom format score. */
   rank: number;
+  /** Position of the quality in the profile (a quality group counts as one): only the best tier matters. */
+  tier: number;
+  /** Custom format score the app gives the release. */
+  score: number;
   reason: string;
 }
 
@@ -101,7 +105,15 @@ export class ArrClient {
   /** Asks the app to parse the title, then decides whether it would consider grabbing it. */
   async relevance(title: string): Promise<Relevance> {
     const parsed = await this.get<ParseResponse>(`parse?title=${encodeURIComponent(title)}`);
-    const not = (reason: string, label = ''): Relevance => ({ wanted: false, label, itemKey: '', rank: 0, reason });
+    const not = (reason: string, label = ''): Relevance => ({
+      wanted: false,
+      label,
+      itemKey: '',
+      rank: 0,
+      tier: 0,
+      score: 0,
+      reason,
+    });
     const quality = (this.kind === 'sonarr' ? parsed.parsedEpisodeInfo : parsed.parsedMovieInfo)?.quality?.quality?.id;
     const score = parsed.customFormatScore ?? 0;
 
@@ -158,16 +170,24 @@ export class ArrClient {
     itemKey: string,
   ): Relevance {
     if (!profile) {
-      return { wanted: false, label, itemKey, rank: 0, reason: 'quality profile not found' };
+      return { wanted: false, label, itemKey, rank: 0, tier: 0, score, reason: 'quality profile not found' };
     }
     const position = quality === undefined ? undefined : profile.allowed.get(quality);
     if (position === undefined) {
-      return { wanted: false, label, itemKey, rank: 0, reason: 'quality not allowed in the profile' };
+      return { wanted: false, label, itemKey, rank: 0, tier: 0, score, reason: 'quality not allowed in the profile' };
     }
     if (score < profile.minFormatScore) {
-      return { wanted: false, label, itemKey, rank: 0, reason: `custom format score ${score} below the minimum` };
+      return {
+        wanted: false,
+        label,
+        itemKey,
+        rank: 0,
+        tier: position,
+        score,
+        reason: `custom format score ${score} below the minimum`,
+      };
     }
-    return { wanted: true, label, itemKey, rank: position * 1e6 + score, reason: 'wanted' };
+    return { wanted: true, label, itemKey, rank: position * 1e6 + score, tier: position, score, reason: 'wanted' };
   }
 }
 

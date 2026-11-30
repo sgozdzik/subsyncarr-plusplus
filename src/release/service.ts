@@ -1,6 +1,7 @@
 import { ReleaseProbeRow, SubsyncarrPlusDatabase } from '../database';
 import { ArrClient, ArrKind, Relevance } from './arr';
 import { SubtitleTrack } from './containers';
+import { GroupStats, groupStats, plLikelihood } from './likelihood';
 import { TOKENS, NewznabItem, parseNewznabItems, releaseKey, rewriteTitles } from './newznab';
 import { NntpPool } from './nntp';
 import { ProbeResult, Verdict, probeNzb, subtitlesFromIndexer, verdictFromTracks } from './probe';
@@ -132,6 +133,24 @@ export class ReleaseCheckService {
       oldest.forEach(([k]) => this.relevanceCache.delete(k));
     }
     return value;
+  }
+
+  private groupCache: { at: number; value: Map<string, GroupStats> } | null = null;
+
+  /** Polish-subtitle rate per release group from the checks so far (refreshed every 10 minutes). */
+  private groupStats(): Map<string, GroupStats> {
+    if (!this.groupCache || Date.now() - this.groupCache.at > 10 * 60 * 1000) {
+      this.groupCache = { at: Date.now(), value: groupStats(this.db.getRecentReleaseProbes(5000)) };
+    }
+    return this.groupCache.value;
+  }
+
+  /** Best quality tier seen for a wanted episode/movie in recent searches (so a lower tier is not checked). */
+  private tiers = new Map<string, { at: number; tier: number }>();
+
+  private knownTier(itemKey: string): number {
+    const known = this.tiers.get(itemKey);
+    return known && Date.now() - known.at < RELEVANCE_TTL_MS ? known.tier : -1;
   }
 
   private stored(key: string): StoredProbe | null {
@@ -304,11 +323,13 @@ export class ReleaseCheckService {
 
     // 1. Answers already known, or given by the indexer itself.
     const unknown: number[] = [];
+    const knownIndexes: number[] = [];
     items.forEach((item, index) => {
       const known = this.stored(releaseKey(item.title));
       if (known && known.verdict !== 'error') {
         verdicts.set(index, known.verdict as Verdict);
         stats.cached++;
+        knownIndexes.push(index);
         return;
       }
       // Some indexers send a "subs" attribute, but it can be incomplete (NZBgeek lists one, seemingly
@@ -319,6 +340,7 @@ export class ReleaseCheckService {
         const tracks = fromIndexer;
         const verdict = indexerVerdict;
         verdicts.set(index, verdict);
+        knownIndexes.push(index);
         this.save(
           releaseKey(item.title),
           { title: item.title, indexer, arr, label: null },
@@ -336,8 +358,9 @@ export class ReleaseCheckService {
     if (unknown.length && client.configured && Date.now() < deadline) {
       const relevance = new Map<number, Relevance>();
       const limiter = new Limiter(4);
+      // Known releases too (answers are cached): they show which quality tier is on offer.
       await Promise.all(
-        unknown.map((index) =>
+        [...unknown, ...knownIndexes].map((index) =>
           limiter.run(async () => {
             try {
               relevance.set(index, await this.relevance(arr, items[index].title));
@@ -347,19 +370,42 @@ export class ReleaseCheckService {
           }),
         ),
       );
+      for (const index of [...unknown, ...knownIndexes]) {
+        const r = relevance.get(index);
+        if (r?.wanted && r.tier > this.knownTier(r.itemKey)) {
+          if (this.tiers.size > 5000) {
+            this.tiers.clear();
+          }
+          this.tiers.set(r.itemKey, { at: Date.now(), tier: r.tier });
+        }
+      }
       const wanted = unknown.filter((index) => relevance.get(index)?.wanted);
       stats.wanted = wanted.length;
+      // Sonarr/Radarr pick the best quality first and use custom format scores only within it, so
+      // only releases in the best quality tier on offer are worth checking (a quality group in the
+      // profile is one tier). Within it, the likeliest to have Polish subtitles go first.
+      const groups = this.groupStats();
+      const likelihood = new Map(wanted.map((index) => [index, plLikelihood(items[index].title, groups)]));
       const byItem = new Map<string, number[]>();
       wanted.forEach((index) => {
         const key = relevance.get(index)!.itemKey;
         byItem.set(key, [...(byItem.get(key) || []), index]);
       });
+      const order = (a: number, b: number) =>
+        likelihood.get(b)! - likelihood.get(a)! ||
+        relevance.get(b)!.score - relevance.get(a)!.score ||
+        items[b].size - items[a].size;
       const chosen: number[] = [];
-      for (const list of byItem.values()) {
-        list.sort((a, b) => relevance.get(b)!.rank - relevance.get(a)!.rank || items[b].size - items[a].size);
-        chosen.push(...list.slice(0, config.maxPerItem));
+      for (const [key, list] of byItem) {
+        const best = Math.max(
+          list.reduce((m, i) => Math.max(m, relevance.get(i)!.tier), -1),
+          this.knownTier(key),
+        );
+        const top = list.filter((index) => relevance.get(index)!.tier >= best);
+        top.sort(order);
+        chosen.push(...top.slice(0, config.maxPerItem));
       }
-      chosen.sort((a, b) => relevance.get(b)!.rank - relevance.get(a)!.rank);
+      chosen.sort(order);
       const toProbe = chosen.slice(0, config.maxPerRequest);
 
       // 3. Check them, waiting at most until the deadline; slower checks finish in the background.

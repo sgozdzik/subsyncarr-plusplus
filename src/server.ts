@@ -15,6 +15,7 @@ import { SCHEDULE_TIMEZONE } from './settings';
 import { getEnabledEngines } from './engines';
 import { SubtitleSearchService } from './subtitleSearch';
 import { ReleaseCheckService } from './release/service';
+import { ArrImportHandler } from './release/importHandler';
 
 export class SubsyncarrPlusServer {
   private app = express();
@@ -30,6 +31,7 @@ export class SubsyncarrPlusServer {
     private dbPath: string,
     private subtitleSearch: SubtitleSearchService,
     private releaseCheck: ReleaseCheckService,
+    private arrImports: ArrImportHandler,
   ) {
     this.setupMiddleware();
     this.setupRoutes();
@@ -37,7 +39,8 @@ export class SubsyncarrPlusServer {
   }
 
   private setupMiddleware() {
-    this.app.use(express.json());
+    // Sonarr/Radarr webhooks carry the whole series/movie, larger than the default 100 KB.
+    this.app.use(express.json({ limit: '5mb' }));
     // `extensions` lets /library, /settings and /diagnostics serve the matching .html pages.
     this.app.use(express.static(join(__dirname, '../public'), { extensions: ['html'] }));
   }
@@ -463,7 +466,15 @@ export class SubsyncarrPlusServer {
 
     this.app.get(
       '/api/releases',
-      handle(() => this.releaseCheck.overview()),
+      handle(() => ({ ...this.releaseCheck.overview(), imports: this.arrImports.events })),
+    );
+    // Sonarr/Radarr Connect → Webhook (On Import, On Upgrade): search subtitles for the new file now.
+    this.app.post(
+      '/api/hooks/arr',
+      handle((req) => {
+        const source = String(req.body?.instanceName || req.get('user-agent')?.split('/')[0] || 'unknown');
+        return this.arrImports.receive(body(req), source);
+      }),
     );
     this.app.put(
       '/api/releases/settings',

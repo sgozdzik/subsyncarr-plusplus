@@ -10,6 +10,7 @@ import { ensureEngineDirsOnPath } from './helpers';
 import { SubtitleSearchService } from './subtitleSearch';
 import { ReleaseCheckService } from './release/service';
 import { ReleaseCheckSettings } from './release/settings';
+import { ArrImportHandler } from './release/importHandler';
 
 // Keep recent log lines for the Diagnostics page.
 captureConsole();
@@ -61,6 +62,7 @@ async function main() {
     dbPath,
     subtitleSearch,
     releaseCheck,
+    new ArrImportHandler(subtitleSearch, library),
   );
 
   // Start HTTP server
