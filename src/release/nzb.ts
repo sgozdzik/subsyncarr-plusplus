@@ -163,7 +163,9 @@ export function contentCandidates(nzb: Nzb): NzbFile[] {
   );
   add(
     kinds
-      .filter((k) => k.kind === 'split' && /\.001$/.test(k.f.name))
+      .filter(
+        (k) => (k.kind === 'split' && /\.001$/.test(k.f.name)) || (k.kind === 'archive' && /\.7z$/i.test(k.f.name)),
+      )
       .map((k) => k.f)
       .sort(byOrder),
   );

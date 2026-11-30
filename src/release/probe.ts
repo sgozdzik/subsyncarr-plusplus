@@ -41,6 +41,9 @@ export interface ProbeOptions {
 }
 
 const DEFAULT_MAX_BYTES = 6 * 1024 * 1024;
+const EBML_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+/** How far into a 7z archive to look for the start of the video. */
+const SEVEN_ZIP_SCAN = 256 * 1024;
 
 export function verdictFromTracks(tracks: SubtitleTrack[]): Verdict {
   const full = tracks.filter(isFullPolish);
@@ -152,8 +155,31 @@ async function readCandidate(reader: FileReader): Promise<ReadOutcome> {
     }
     return readVideo(reader, entry.dataOffset);
   }
-  if (magic === '7z' || magic === 'zip') {
-    return { kind: 'stop', reason: `${magic} archives are not supported` };
+  if (magic === '7z') {
+    // A 7z made with "copy" (-mx0) stores the files as they are right after the 32-byte start
+    // header (its index is at the end). The video may follow a small file, so look a little further.
+    await reader.ensure(SEVEN_ZIP_SCAN); // a short archive: scan what there is
+    const limit = Math.min(reader.bytes.length, SEVEN_ZIP_SCAN);
+    for (
+      let at = reader.bytes.indexOf(EBML_MAGIC, 32);
+      at >= 0 && at < limit;
+      at = reader.bytes.indexOf(EBML_MAGIC, at + 1)
+    ) {
+      if (parseMatroska(reader.bytes.subarray(at, at + 4096)).status !== 'unsupported') {
+        return readVideo(reader, at);
+      }
+    }
+    const ftyp = reader.bytes.indexOf('ftyp', 36);
+    if (ftyp >= 0 && ftyp < limit) {
+      return readVideo(reader, ftyp - 4);
+    }
+    return {
+      kind: 'stop',
+      reason: `7z archive is compressed or encrypted (data starts ${reader.bytes.subarray(32, 48).toString('hex')})`,
+    };
+  }
+  if (magic === 'zip') {
+    return { kind: 'stop', reason: 'zip archives are not supported' };
   }
   return { kind: 'skip', reason: `not a video or archive (${magic})` };
 }

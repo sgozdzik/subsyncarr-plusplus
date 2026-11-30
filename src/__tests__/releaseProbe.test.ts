@@ -230,6 +230,21 @@ describe('probeNzb', () => {
     expect(packedResult.source).toBe('files');
   });
 
+  it('reads a video stored in a 7z (copy method), after a small file, and gives up on compressed 7z', async () => {
+    const sig = Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0x00, 0x04]);
+    const seven = (body: Buffer) => Buffer.concat([sig, Buffer.alloc(24), body, Buffer.alloc(64)]);
+    const stored = post(
+      [['a1b2c3d4e5', seven(Buffer.concat([Buffer.from('small nfo text\n'), plMkv]))]],
+      8 * 1024,
+      (n) => n,
+    );
+    expect((await probeNzb(stored.xml, { fetchArticle: stored.fetchArticle })).verdict).toBe('pl');
+    const packed = post([['Movie.7z', seven(Buffer.from(Array.from({ length: 5000 }, (_, i) => (i * 13) % 251)))]]);
+    const result = await probeNzb(packed.xml, { fetchArticle: packed.fetchArticle });
+    expect(result.verdict).toBe('unknown');
+    expect(result.message).toMatch(/compressed or encrypted/);
+  });
+
   it('falls back to MediaInfo in the NFO', async () => {
     const nfo = Buffer.from(
       'General\nFormat : Matroska\n\nText #1\nID : 3\nFormat : PGS\nLanguage : Polish\n\nText #2\nFormat : UTF-8\nLanguage : English\n',
