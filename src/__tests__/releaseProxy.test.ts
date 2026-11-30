@@ -143,6 +143,54 @@ describe('ReleaseCheckService', () => {
     expect(parseNewznabItems(third.xml)[3].title).toBe('Show.S01E01.720p.HDTV-DDD');
   });
 
+  it('tags releases with text subtitles in another language TXTSUBS, not those with Polish text', async () => {
+    wantedBy({
+      'Show.S01E01.1080p.WEB-DL-AAA': { item: 'e1', rank: 3 },
+      'Show.S01E01.1080p.WEB-DL-BBB': { item: 'e1', rank: 3 },
+      'Show.S01E01.1080p.WEB-DL-CCC': { item: 'e1', rank: 3 },
+      'Show.S01E01.1080p.WEB-DL-DDD': { item: 'e1', rank: 3 },
+    });
+    settings.update({ maxPerItem: 4 });
+    const track = (language: string, text: boolean, forced = false, name = '') => ({
+      language,
+      name,
+      codec: text ? 'S_TEXT/UTF8' : 'S_HDMV/PGS',
+      forced,
+      default: false,
+      text,
+    });
+    const tracks = [
+      [track('eng', true)],
+      [track('pol', true), track('eng', true)],
+      [track('pol', false), track('eng', true)],
+      [track('eng', true, true), track('eng', false), track('eng', true, false, 'Signs')],
+    ];
+    const verdicts: ProbeResult['verdict'][] = ['no-pl', 'pl', 'pl-image', 'no-pl'];
+    jest.spyOn(service, 'probeLink').mockImplementation(async (link: string) => {
+      const i = Number(link.match(/id=(\d)/)![1]);
+      return { ...result(verdicts[i]), tracks: tracks[i] };
+    });
+    const xml = rss([
+      'Show.S01E01.1080p.WEB-DL-AAA',
+      'Show.S01E01.1080p.WEB-DL-BBB',
+      'Show.S01E01.1080p.WEB-DL-CCC',
+      'Show.S01E01.1080p.WEB-DL-DDD',
+    ]);
+    const expected = [
+      'Show.S01E01.1080p.WEB-DL.TXTSUBS-AAA',
+      'Show.S01E01.1080p.WEB-DL.PLSUBS-BBB',
+      'Show.S01E01.1080p.WEB-DL.PLPGS.TXTSUBS-CCC',
+      'Show.S01E01.1080p.WEB-DL-DDD',
+    ];
+    const first = await service.transform('sonarr', 'geek', xml);
+    expect(parseNewznabItems(first.xml).map((i) => i.title)).toEqual(expected);
+    expect(first.stats).toMatchObject({ tagged: 2, txt: 2 });
+    // Known answers keep the tag.
+    const again = await service.transform('sonarr', 'geek', xml);
+    expect(again.stats.cached).toBe(4);
+    expect(parseNewznabItems(again.xml).map((i) => i.title)).toEqual(expected);
+  });
+
   it('answers within the time budget and finishes slow checks in the background', async () => {
     wantedBy({ 'Slow.S01E01-X': { item: 'e', rank: 1 } });
     const config = settings.config();

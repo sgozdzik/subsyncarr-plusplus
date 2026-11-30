@@ -231,7 +231,7 @@
       search = '<span class="bad">Could not load the release check</span>';
     } else if (lastSearch) {
       const st = lastSearch.stats || {};
-      search = `<b>${ARR[lastSearch.arr] || lastSearch.arr}</b> searched <b>${esc(lastSearch.indexer)}</b> ${ago(lastSearch.at)}: ${plural(st.items || 0, 'release')}, ${st.wanted || 0} wanted, ${(st.probed || 0) + (st.cached || 0)} checked, <b>${st.tagged || 0} tagged</b>${st.srt ? `, ${st.srt} PLSRT` : ''}.`;
+      search = `<b>${ARR[lastSearch.arr] || lastSearch.arr}</b> searched <b>${esc(lastSearch.indexer)}</b> ${ago(lastSearch.at)}: ${plural(st.items || 0, 'release')}, ${st.wanted || 0} wanted, ${(st.probed || 0) + (st.cached || 0)} checked, <b>${st.tagged || 0} tagged</b>${st.srt ? `, ${st.srt} PLSRT` : ''}${st.txt ? `, ${st.txt} TXTSUBS` : ''}.`;
     } else {
       search = 'No searches from Sonarr or Radarr since the container started.';
     }
@@ -259,7 +259,7 @@
           }
           ${quiet?.count ? line('idle', `${plural(quiet.count, 'RSS poll')} with nothing wanted, last ${ago(quiet.lastAt)}`) : ''}
         </div>
-        <div class="chips"><span class="chip ok">PLSUBS +50</span><span class="chip info">PLSRT +35</span><span class="chip accent">PLPGS +20</span></div>
+        <div class="chips"><span class="chip ok">PLSUBS +50</span><span class="chip info">PLSRT +35</span><span class="chip accent">PLPGS +20</span><span class="chip" title="No Polish text track, but full text subtitles in another language: synced against them, Whisper not needed">TXTSUBS +10</span></div>
         <a class="more" href="/releases">Releases →</a>
       </div>`;
 

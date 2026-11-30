@@ -1,6 +1,6 @@
 import { ReleaseProbeRow, SubsyncarrPlusDatabase } from '../database';
 import { ArrClient, ArrKind, Relevance } from './arr';
-import { SubtitleTrack } from './containers';
+import { SubtitleTrack, isFullTextTrack } from './containers';
 import { getScanConfig } from '../config';
 import { GroupStats, groupStats, plLikelihood } from './likelihood';
 import { matchReleases } from './srtMatch';
@@ -32,6 +32,8 @@ export interface StoredProbe extends Omit<ReleaseProbeRow, 'tracks' | 'audio'> {
 interface RequestStats {
   /** Releases tagged because Polish subtitles on the sites were made for that version. */
   srt?: number;
+  /** Releases tagged TXTSUBS (text subtitles in another language). */
+  txt?: number;
   items: number;
   wanted: number;
   probed: number;
@@ -394,7 +396,7 @@ export class ReleaseCheckService {
       }
       if (stats.wanted || stats.tagged) {
         log(
-          `${arr}/${indexer} ${type}: ${stats.items} releases, ${stats.wanted} wanted, ${stats.probed} checked now, ${stats.cached} known, ${stats.pending} still running, ${stats.tagged} tagged (${ms} ms)`,
+          `${arr}/${indexer} ${type}: ${stats.items} releases, ${stats.wanted} wanted, ${stats.probed} checked now, ${stats.cached} known, ${stats.pending} still running, ${stats.tagged} tagged${stats.txt ? `, ${stats.txt} TXTSUBS` : ''} (${ms} ms)`,
         );
       }
       return { ...upstream, body: Buffer.from(rewritten, 'utf8') };
@@ -412,6 +414,8 @@ export class ReleaseCheckService {
     const items = parseNewznabItems(xml);
     const stats: RequestStats = { items: items.length, wanted: 0, probed: 0, tagged: 0, cached: 0, pending: 0 };
     const verdicts = new Map<number, Verdict>();
+    // Releases with a full text subtitle track (any language): synced against it, without Whisper.
+    const textSubs = new Set<number>();
     const deadline = Date.now() + config.budgetSeconds * 1000;
     const client = this.arr(arr);
 
@@ -422,6 +426,9 @@ export class ReleaseCheckService {
       const known = this.stored(releaseKey(item.title));
       if (known && known.verdict !== 'error') {
         verdicts.set(index, known.verdict as Verdict);
+        if (known.tracks.some(isFullTextTrack)) {
+          textSubs.add(index);
+        }
         stats.cached++;
         knownIndexes.push(index);
         return;
@@ -509,6 +516,9 @@ export class ReleaseCheckService {
           this.probeItem(items[index], { indexer, arr, label: relevance.get(index)!.label }).then((probe) => {
             if (probe.verdict !== 'error') {
               verdicts.set(index, probe.verdict as Verdict);
+              if (probe.tracks.some(isFullTextTrack)) {
+                textSubs.add(index);
+              }
             }
             stats.probed++;
           }),
@@ -574,6 +584,13 @@ export class ReleaseCheckService {
     srt.forEach((index) => tokens.set(index, [...(tokens.get(index) || []), TOKENS.srt]));
     stats.tagged = tokens.size;
     stats.srt = srt.size;
+    stats.txt = 0;
+    textSubs.forEach((index) => {
+      if (verdicts.get(index) !== 'pl') {
+        tokens.set(index, [...(tokens.get(index) || []), TOKENS.txt]);
+        stats.txt!++;
+      }
+    });
     return { xml: rewriteTitles(xml, items, tokens), stats };
   }
 

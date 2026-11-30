@@ -667,6 +667,11 @@ export function isPolish(track: Pick<SubtitleTrack, 'language' | 'name'>): boole
   );
 }
 
+/** A full text track in any language (not just the forced lines): usable as a sync reference. */
+export function isFullTextTrack(track: SubtitleTrack): boolean {
+  return track.text && !track.forced && !FORCED_NAME.test(track.name);
+}
+
 /** A full Polish track: not just the forced lines (signs, foreign dialogue). */
 export function isFullPolish(track: SubtitleTrack): boolean {
   return isPolish(track) && !track.forced && !FORCED_NAME.test(track.name);
