@@ -3,14 +3,14 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { createServer } from 'http';
 import { ProcessingCoordinator } from './coordinator';
 import { StateManager } from './stateManager';
-import { join } from 'path';
+import { dirname, join } from 'path';
 import { existsSync } from 'fs';
 import { getScanConfig } from './config';
 import { readFile } from 'fs/promises';
 import { claudesynchroReportPath } from './generateClaudesynchroSubtitles';
 import { Scheduler } from './scheduler';
 import { Library, isInsideScanPaths } from './library';
-import { collectDiagnostics, renderReport } from './diagnostics';
+import { collectDiagnostics, diskUsage, renderReport } from './diagnostics';
 import { SCHEDULE_TIMEZONE } from './settings';
 import { getEnabledEngines } from './engines';
 import { SubtitleSearchService } from './subtitleSearch';
@@ -248,6 +248,11 @@ export class SubsyncarrPlusServer {
           subtitleSearch: this.subtitleSearch,
         }),
       );
+    });
+
+    // Used/free space of the media folders' filesystem(s) and the app data, for the Overview header
+    this.app.get('/api/disk', (_req, res) => {
+      res.json(diskUsage(getScanConfig().includePaths, [dirname(this.dbPath)]));
     });
 
     this.app.get('/api/diagnostics/report', async (req, res) => {

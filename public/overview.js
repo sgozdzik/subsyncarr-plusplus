@@ -50,14 +50,16 @@
   // ------------------------------------------------------------------ data
 
   async function refresh() {
-    const [subs, releases, library, config, calendar, recent] = await Promise.allSettled([
+    const [subs, releases, library, config, calendar, recent, disk] = await Promise.allSettled([
       api('/api/subtitles'),
       api('/api/releases'),
       api('/api/library'),
       api('/api/config'),
       api('/api/arr/calendar?days=7'),
       api('/api/arr/recent?days=14'),
+      api('/api/disk'),
     ]);
+    state.disk = disk.status === 'fulfilled' ? disk.value : null;
     state.recent = recent.status === 'fulfilled' ? recent.value : null;
     state.calendar = calendar.status === 'fulfilled' ? calendar.value : null;
     state.subs = subs.status === 'fulfilled' ? subs.value : null;
@@ -777,7 +779,28 @@
       'Releases are checked before download, subtitles are searched right after import, then synced to the video.';
   }
 
+  /** Header line per filesystem: "Media disk  [bar]  530 GB used · 270 GB free of 800 GB". */
+  function renderDisk() {
+    const el = document.getElementById('diskUsage');
+    const disks = (state.disk || []).filter((d) => d.totalBytes > 0);
+    el.classList.toggle('hidden', !disks.length);
+    const fmt = window.UI.formatBytes;
+    el.innerHTML = disks
+      .map((d) => {
+        const pct = Math.round((d.usedBytes / d.totalBytes) * 100);
+        const tone = pct >= 95 ? 'c-bad' : pct >= 85 ? 'c-warn' : 'c-info';
+        const label = d.media ? (d.paths.length > 1 ? 'Media disk' : `Disk ${d.paths[0]}`) : 'App data disk';
+        return `<div class="disk-row" title="${esc(d.paths.join(', '))}">
+          <span class="disk-label">${esc(label)}</span>
+          <div class="stack-bar disk-bar"><span class="${tone}" style="width:${pct}%"></span></div>
+          <span class="disk-text"><b>${fmt(d.usedBytes)}</b> used · <b>${fmt(d.freeBytes)}</b> free of ${fmt(d.totalBytes)}</span>
+        </div>`;
+      })
+      .join('');
+  }
+
   function render() {
+    renderDisk();
     if (!state.subs && !state.releases && !state.library) {
       return;
     }

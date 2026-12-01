@@ -1,5 +1,5 @@
 import { execFile } from 'child_process';
-import { readFileSync, statfsSync } from 'fs';
+import { readFileSync, statSync, statfsSync } from 'fs';
 import os from 'os';
 import { dirname, join } from 'path';
 import { getScanConfig } from './config';
@@ -104,6 +104,59 @@ function disk(path: string): { path: string; freeBytes: number | null; totalByte
   } catch {
     return { path, freeBytes: null, totalBytes: null };
   }
+}
+
+export interface DiskUsage {
+  /** The folders (scan paths, app data) that live on this filesystem. */
+  paths: string[];
+  /** True when at least one of the paths is a media scan path. */
+  media: boolean;
+  totalBytes: number;
+  usedBytes: number;
+  /** Space a normal user can still write (excludes the filesystem's root reserve). */
+  freeBytes: number;
+}
+
+interface DiskProbe {
+  statfs: (path: string) => { bsize: number; blocks: number; bfree: number; bavail: number };
+  dev: (path: string) => number | bigint;
+}
+
+/**
+ * Used and free space per filesystem. Folders on the same filesystem (e.g. /tv and /movies bind-mounted
+ * from one NAS volume) are merged so the same space is not shown twice.
+ */
+export function diskUsage(
+  mediaPaths: string[],
+  otherPaths: string[],
+  probe: DiskProbe = { statfs: (p) => statfsSync(p), dev: (p) => statSync(p).dev },
+): DiskUsage[] {
+  const byDev = new Map<string, DiskUsage>();
+  const add = (path: string, media: boolean) => {
+    try {
+      const key = String(probe.dev(path));
+      const known = byDev.get(key);
+      if (known) {
+        known.paths.push(path);
+        known.media ||= media;
+        return;
+      }
+      const s = probe.statfs(path);
+      byDev.set(key, {
+        paths: [path],
+        media,
+        totalBytes: s.blocks * s.bsize,
+        usedBytes: (s.blocks - s.bfree) * s.bsize,
+        freeBytes: s.bavail * s.bsize,
+      });
+    } catch {
+      // Folder missing or not mounted: nothing to show for it.
+    }
+  };
+  mediaPaths.forEach((p) => add(p, true));
+  otherPaths.forEach((p) => add(p, false));
+  // Media filesystems first: they are what fills up.
+  return [...byDev.values()].sort((a, b) => Number(b.media) - Number(a.media));
 }
 
 async function tools(): Promise<{ tools: ToolInfo[]; claudesynchro: unknown }> {
