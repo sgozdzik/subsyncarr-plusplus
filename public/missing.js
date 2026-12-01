@@ -53,8 +53,14 @@
         (v) => v.target === 'no' && v.state?.status !== 'embedded' && !v.state?.ignored,
       );
       const groups = new Map();
+      // Polish films and series need no Polish subtitles: their sound is Polish.
+      const polishOriginal = new Set();
       for (const v of missing) {
         const item = itemFor(v.path, arr.items);
+        if (item?.originalLanguage === 'Polish') {
+          polishOriginal.add(item.title);
+          continue;
+        }
         const key = item ? `${item.kind}:${item.id}` : v.guess.titleKey;
         if (!groups.has(key)) {
           groups.set(key, {
@@ -74,9 +80,11 @@
           (a, b) => (a.guess.season ?? 0) - (b.guess.season ?? 0) || (a.guess.episode ?? 0) - (b.guess.episode ?? 0),
         ),
       );
-      $('missingNote').textContent = `${missing.length} video(s) in ${state.groups.length} film(s)/series${
-        arr.items.length ? '' : ' · Sonarr/Radarr not reachable, posters and release search are off'
-      }`;
+      const shown = state.groups.reduce((n, g) => n + g.videos.length, 0);
+      $('missingNote').textContent = `${shown} video(s) in ${state.groups.length} film(s)/series${
+        polishOriginal.size ? ` · ${polishOriginal.size} Polish original(s) left out` : ''
+      }${arr.items.length ? '' : ' · Sonarr/Radarr not reachable, posters and release search are off'}`;
+      $('missingNote').title = [...polishOriginal].join(', ');
       render();
     } catch (error) {
       $('missingList').innerHTML = `<p class="bad">Could not load: ${esc(error.message)}</p>`;

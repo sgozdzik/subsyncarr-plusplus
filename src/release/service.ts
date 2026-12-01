@@ -420,6 +420,8 @@ export class ReleaseCheckService {
     const textSubs = new Set<number>();
     // Releases with only Polish sound (dubbing, voice-over, no original track): scored down.
     const polishAudio = new Set<number>();
+    // What Sonarr/Radarr say about each release (wanted, item, original language).
+    const relevance = new Map<number, Relevance>();
     const deadline = Date.now() + config.budgetSeconds * 1000;
     const client = this.arr(arr);
 
@@ -465,7 +467,6 @@ export class ReleaseCheckService {
     // 2. Which of the rest Sonarr/Radarr would want, best first per episode/movie.
     const srt = new Set<number>();
     if ((unknown.length || knownIndexes.length) && client.configured && Date.now() < deadline) {
-      const relevance = new Map<number, Relevance>();
       const limiter = new Limiter(4);
       // Known releases too (answers are cached): they show which quality tier is on offer.
       await Promise.all(
@@ -601,8 +602,13 @@ export class ReleaseCheckService {
         stats.txt!++;
       }
     });
-    stats.audio = polishAudio.size;
-    polishAudio.forEach((index) => tokens.set(index, [...(tokens.get(index) || []), TOKENS.audio]));
+    // Only when the original is known not to be Polish: Polish sound is the original of a Polish film.
+    const dubbed = [...polishAudio].filter((index) => {
+      const original = relevance.get(index)?.originalLanguage;
+      return Boolean(original) && original !== 'Polish';
+    });
+    stats.audio = dubbed.length;
+    dubbed.forEach((index) => tokens.set(index, [...(tokens.get(index) || []), TOKENS.audio]));
     return { xml: distinctGuids(rewriteTitles(xml, items, tokens)), stats };
   }
 

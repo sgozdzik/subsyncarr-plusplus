@@ -1,5 +1,13 @@
 import { ArrClient } from '../release/arr';
-import { pickReplacement, plService, rankReleases, releaseTag, toRelease } from '../release/arrLibrary';
+import {
+  otherMarket,
+  pickReplacement,
+  plService,
+  polishOriginal,
+  rankReleases,
+  releaseTag,
+  toRelease,
+} from '../release/arrLibrary';
 import { jellyfinPaths } from '../release/jellyfin';
 
 const release = (title: string, extra: Record<string, unknown> = {}) =>
@@ -29,6 +37,18 @@ describe('releases with Polish subtitles', () => {
     expect(pickReplacement(list)?.title).toBe('D.2160p.WEB-DL.PLSUBS-X');
     expect(rankReleases(list).map((r) => r.title[0])).toEqual(['D', 'C', 'B', 'A']);
     expect(pickReplacement(list.slice(0, 3))).toBeNull();
+  });
+
+  it('judges another language market by the original language', () => {
+    const french = release('Film.2024.FRENCH.1080p.WEB.PLSUBS-X', { languages: [{ name: 'French' }] });
+    const german = release('Film.2024.GERMAN.DL.1080p.WEB.PLSUBS-Y', { languages: [{ name: 'German' }] });
+    const plain = release('Film.2024.1080p.WEB.PLSUBS-Z', { languages: [{ name: 'Unknown' }] });
+    expect([french, german, plain].map((r) => otherMarket(r, 'French'))).toEqual([false, true, false]);
+    expect([french, german, plain].map((r) => otherMarket(r, 'English'))).toEqual([true, true, false]);
+    // A French film: its FRENCH release is the original and is not pushed down.
+    expect(pickReplacement([german, french], 'French')?.title).toBe('Film.2024.FRENCH.1080p.WEB.PLSUBS-X');
+    expect(polishOriginal({ originalLanguage: 'Polish' })).toBe(true);
+    expect(polishOriginal({ originalLanguage: 'English' })).toBe(false);
   });
 
   it('prefers the original-language release when scores tie', () => {

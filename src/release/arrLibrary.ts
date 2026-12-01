@@ -23,6 +23,13 @@ export interface ArrItem {
   /** Series: the network ("Apple TV+"); movies: the studio. */
   network: string | null;
   monitored: boolean;
+  /** Original language ("English", "Polish"), null when the app does not say. */
+  originalLanguage: string | null;
+}
+
+/** A Polish film or series: the original sound is Polish, so it needs no Polish subtitles. */
+export function polishOriginal(item: Pick<ArrItem, 'originalLanguage'> | null | undefined): boolean {
+  return item?.originalLanguage === 'Polish';
 }
 
 export interface ArrRelease {
@@ -40,6 +47,8 @@ export interface ArrRelease {
   pl: 'PLSUBS' | 'PLPGS' | 'PLSRT' | null;
   /** Fine to grab as a replacement: the only rejections are about the file it already has. */
   replaceable: boolean;
+  /** Languages the app parsed from the name; "Unknown" when none is named (the original). */
+  languages: string[];
 }
 
 export interface HuntEvent {
@@ -128,6 +137,7 @@ interface SeriesResource {
   path: string;
   network?: string;
   monitored: boolean;
+  originalLanguage?: { name?: string };
 }
 interface MovieResource {
   id: number;
@@ -137,6 +147,7 @@ interface MovieResource {
   path: string;
   studio?: string;
   monitored: boolean;
+  originalLanguage?: { name?: string };
   hasFile?: boolean;
   inCinemas?: string;
   digitalRelease?: string;
@@ -166,6 +177,8 @@ interface ReleaseResource {
   customFormats?: Array<{ name: string }>;
   rejections?: Array<string | { reason?: string }>;
   protocol?: string;
+  /** Languages the app parsed from the name ("Unknown" means none named, i.e. the original). */
+  languages?: Array<{ name?: string }>;
 }
 
 const ITEMS_TTL_MS = 10 * 60 * 1000;
@@ -219,28 +232,42 @@ export function toRelease(r: ReleaseResource): ArrRelease {
     rejections,
     pl: releaseTag(r.title),
     replaceable: rejections.every((x) => REPLACE_OK.test(x)),
+    languages: (r.languages || []).map((l) => l.name || '').filter(Boolean),
   };
+}
+
+/**
+ * A release for another language market (GERMAN.DL for an English series: German sound by default).
+ * Judged against the original language when the app gives it, so FRENCH for a French film is the
+ * original; by the words in the name otherwise.
+ */
+export function otherMarket(release: ArrRelease, originalLanguage?: string | null): boolean {
+  if (originalLanguage) {
+    const named = release.languages.filter((l) => l !== 'Unknown');
+    return named.length > 0 && !named.includes(originalLanguage);
+  }
+  return foreignMarket(release.title);
 }
 
 /**
  * Best first: full Polish text inside, then PLSRT, then pictures; releases for another language
  * market (GERMAN.DL, ...: German audio by default) after the others; then the app's own score.
  */
-export function rankReleases(list: ArrRelease[]): ArrRelease[] {
+export function rankReleases(list: ArrRelease[], originalLanguage?: string | null): ArrRelease[] {
   const tagRank = { PLSUBS: 3, PLSRT: 2, PLPGS: 1 } as const;
   return [...list].sort(
     (a, b) =>
       (b.pl ? tagRank[b.pl] : 0) - (a.pl ? tagRank[a.pl] : 0) ||
       Number(b.replaceable) - Number(a.replaceable) ||
-      Number(foreignMarket(a.title)) - Number(foreignMarket(b.title)) ||
+      Number(otherMarket(a, originalLanguage)) - Number(otherMarket(b, originalLanguage)) ||
       b.score - a.score ||
       b.size - a.size,
   );
 }
 
 /** The release a replacement grabs: Polish text inside, nothing against it but the existing file. */
-export function pickReplacement(list: ArrRelease[]): ArrRelease | null {
-  return rankReleases(list).find((r) => r.pl === 'PLSUBS' && r.replaceable) ?? null;
+export function pickReplacement(list: ArrRelease[], originalLanguage?: string | null): ArrRelease | null {
+  return rankReleases(list, originalLanguage).find((r) => r.pl === 'PLSUBS' && r.replaceable) ?? null;
 }
 
 export class ArrLibrary {
@@ -302,6 +329,7 @@ export class ArrLibrary {
               localPath: mapToLocal(s.path, roots),
               network: s.network || null,
               monitored: s.monitored,
+              originalLanguage: s.originalLanguage?.name || null,
             }),
           ),
         )
@@ -320,6 +348,7 @@ export class ArrLibrary {
               localPath: mapToLocal(m.path, roots),
               network: m.studio || null,
               monitored: m.monitored,
+              originalLanguage: m.originalLanguage?.name || null,
             }),
           ),
         )
@@ -538,7 +567,7 @@ export class ArrLibrary {
       this.hunt('radarr', [`m${item.id}`]);
       raw = await client.get<ReleaseResource[]>(`release?movieId=${item.id}`, SEARCH_TIMEOUT_MS);
     }
-    return { item, label, releases: rankReleases(raw.map(toRelease)) };
+    return { item, label, releases: rankReleases(raw.map(toRelease), item.originalLanguage) };
   }
 
   private async episodesOfFile(client: ArrClient, item: ArrItem, video: string): Promise<EpisodeResource[]> {
@@ -601,7 +630,9 @@ export class ArrLibrary {
       if (now - v.since < options.afterDays * 86400000 || triedRecently.has(v.path) || this.running.has(v.path)) {
         continue;
       }
-      if (!this.itemForVideo(v.path, await this.items())) {
+      const item = this.itemForVideo(v.path, await this.items());
+      // A Polish film needs no Polish subtitles: its sound is Polish.
+      if (!item || polishOriginal(item)) {
         continue;
       }
       const outcome = await this.replace(v.path, v.label, 'auto');
@@ -626,7 +657,7 @@ export class ArrLibrary {
     };
     try {
       const found = await this.releasesFor(video);
-      const pick = pickReplacement(found.releases);
+      const pick = pickReplacement(found.releases, found.item.originalLanguage);
       if (!pick) {
         const pl = found.releases.filter((r) => r.pl === 'PLSUBS').length;
         return log({

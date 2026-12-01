@@ -96,7 +96,7 @@ describe('ReleaseCheckService', () => {
   });
 
   /** rank = quality tier (higher is better). */
-  function wantedBy(titles: Record<string, { item: string; rank: number; score?: number } | null>) {
+  function wantedBy(titles: Record<string, { item: string; rank: number; score?: number; original?: string } | null>) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     jest.spyOn(service as any, 'relevance').mockImplementation(async (...args: unknown[]) => {
       const w = titles[args[1] as string];
@@ -108,6 +108,7 @@ describe('ReleaseCheckService', () => {
             rank: w.rank * 1e6 + (w.score ?? 0),
             tier: w.rank,
             score: w.score ?? 0,
+            originalLanguage: w.original ?? 'English',
             reason: 'wanted',
           }
         : { wanted: false, label: '', itemKey: '', rank: 0, tier: 0, score: 0, reason: 'not wanted' };
@@ -235,6 +236,14 @@ describe('ReleaseCheckService', () => {
       'Show.S01E01.PL.1080p.WEB-DL.PLSUBS.PLAUDIO-CCC',
     ]);
     expect(out.stats.audio).toBe(1);
+  });
+
+  it('does not tag Polish sound PLAUDIO when the film itself is Polish', async () => {
+    wantedBy({ 'Film.2024.PL.1080p.WEB-DL-AAA': { item: 'm1', rank: 3, original: 'Polish' } });
+    jest.spyOn(service, 'probeLink').mockResolvedValue({ ...result('no-pl'), audio: ['pol'] });
+    const out = await service.transform('radarr', 'geek', rss(['Film.2024.PL.1080p.WEB-DL-AAA']));
+    expect(parseNewznabItems(out.xml)[0].title).toBe('Film.2024.PL.1080p.WEB-DL-AAA');
+    expect(out.stats.audio).toBe(0);
   });
 
   it('answers within the time budget and finishes slow checks in the background', async () => {

@@ -24,6 +24,8 @@ export interface Relevance {
   folder?: string | null;
   /** First air date of the episode (ms), null for movies or when unknown. */
   airDate?: number | null;
+  /** Original language of the series/movie ("Polish"), when the app gives it. */
+  originalLanguage?: string | null;
   reason: string;
 }
 
@@ -182,6 +184,7 @@ export class ArrClient {
         },
         folder: series.path ?? null,
         airDate: first?.airDateUtc ? Date.parse(first.airDateUtc) : null,
+        originalLanguage: series.originalLanguage?.name ?? null,
       };
     }
 
@@ -215,6 +218,7 @@ export class ArrClient {
       },
       folder: movie.path ?? movie.folderPath ?? null,
       airDate: null,
+      originalLanguage: movie.originalLanguage?.name ?? null,
     };
   }
 
@@ -259,6 +263,7 @@ interface ParseResponse {
     year?: number;
     imdbId?: string;
     path?: string;
+    originalLanguage?: { id: number; name?: string };
   };
   episodes?: Array<{
     id: number;
@@ -275,7 +280,7 @@ interface ParseResponse {
     monitored: boolean;
     hasFile: boolean;
     qualityProfileId: number;
-    originalLanguage?: { id: number };
+    originalLanguage?: { id: number; name?: string };
     imdbId?: string;
     path?: string;
     folderPath?: string;
