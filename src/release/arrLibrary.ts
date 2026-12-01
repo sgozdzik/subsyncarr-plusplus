@@ -237,14 +237,13 @@ export function toRelease(r: ReleaseResource): ArrRelease {
 }
 
 /**
- * A release for another language market (GERMAN.DL for an English series: German sound by default).
- * Judged against the original language when the app gives it, so FRENCH for a French film is the
- * original; by the words in the name otherwise.
+ * A release for another language market (GERMAN.DL for an English series: German sound by default,
+ * the original only as a second track). Judged against the original language when the app gives it,
+ * so FRENCH for a French film is the original; by the words in the name otherwise.
  */
 export function otherMarket(release: ArrRelease, originalLanguage?: string | null): boolean {
   if (originalLanguage) {
-    const named = release.languages.filter((l) => l !== 'Unknown');
-    return named.length > 0 && !named.includes(originalLanguage);
+    return release.languages.some((l) => l !== 'Unknown' && l !== originalLanguage);
   }
   return foreignMarket(release.title);
 }

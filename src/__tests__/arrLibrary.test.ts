@@ -41,7 +41,10 @@ describe('releases with Polish subtitles', () => {
 
   it('judges another language market by the original language', () => {
     const french = release('Film.2024.FRENCH.1080p.WEB.PLSUBS-X', { languages: [{ name: 'French' }] });
-    const german = release('Film.2024.GERMAN.DL.1080p.WEB.PLSUBS-Y', { languages: [{ name: 'German' }] });
+    // Radarr reads GERMAN.DL as German and the original (English) as a second track.
+    const german = release('Film.2024.GERMAN.DL.1080p.WEB.PLSUBS-Y', {
+      languages: [{ name: 'German' }, { name: 'English' }],
+    });
     const plain = release('Film.2024.1080p.WEB.PLSUBS-Z', { languages: [{ name: 'Unknown' }] });
     expect([french, german, plain].map((r) => otherMarket(r, 'French'))).toEqual([false, true, false]);
     expect([french, german, plain].map((r) => otherMarket(r, 'English'))).toEqual([true, true, false]);
