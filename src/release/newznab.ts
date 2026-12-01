@@ -13,8 +13,11 @@ export interface NewznabItem {
   attrs: Record<string, string>;
 }
 
-/** txt: no Polish text track, but a full text track in another language (a sync reference, no Whisper). */
-export const TOKENS = { pl: 'PLSUBS', 'pl-image': 'PLPGS', srt: 'PLSRT', txt: 'TXTSUBS' } as const;
+/**
+ * txt: no Polish text track, but a full text track in another language (a sync reference, no Whisper);
+ * audio: only Polish sound (dubbing / voice-over, no original track), scored down.
+ */
+export const TOKENS = { pl: 'PLSUBS', 'pl-image': 'PLPGS', srt: 'PLSRT', txt: 'TXTSUBS', audio: 'PLAUDIO' } as const;
 
 export function parseNewznabItems(xml: string): NewznabItem[] {
   const items: NewznabItem[] = [];

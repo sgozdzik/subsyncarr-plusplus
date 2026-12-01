@@ -259,7 +259,7 @@
           }
           ${quiet?.count ? line('idle', `${plural(quiet.count, 'RSS poll')} with nothing wanted, last ${ago(quiet.lastAt)}`) : ''}
         </div>
-        <div class="chips"><span class="chip ok">PLSUBS +50</span><span class="chip info">PLSRT +35</span><span class="chip accent">PLPGS +20</span><span class="chip" title="No Polish text track, but full text subtitles in another language: synced against them, Whisper not needed">TXTSUBS +10</span></div>
+        <div class="chips"><span class="chip ok">PLSUBS +50</span><span class="chip info">PLSRT +35</span><span class="chip accent">PLPGS +20</span><span class="chip" title="No Polish text track, but full text subtitles in another language: synced against them, Whisper not needed">TXTSUBS +10</span><span class="chip warn" title="Only Polish sound (dubbing, voice-over), no original track">PLAUDIO −60</span></div>
         <a class="more" href="/releases">Releases →</a>
       </div>`;
 

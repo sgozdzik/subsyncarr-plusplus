@@ -32,8 +32,9 @@
           subtitle tracks are listed. Releases with a full Polish text track get <code>PLSUBS</code> in the title, with
           only picture subtitles (PGS/VobSub) <code>PLPGS</code>. Releases without a Polish text track but with full
           text subtitles in another language get <code>TXTSUBS</code>: downloaded Polish subtitles are synced against
-          those, so no speech recognition is needed. Custom formats in Sonarr/Radarr score the tags. Anything that goes
-          wrong passes the indexer's answer through unchanged.
+          those, so no speech recognition is needed. Releases with only Polish sound (dubbing, voice-over, no original
+          track) get <code>PLAUDIO</code> and are scored down; Polish sound next to the original is fine. Custom formats
+          in Sonarr/Radarr score the tags. Anything that goes wrong passes the indexer's answer through unchanged.
         </p>
         <p class="small">
           Indexer URL in Sonarr/Radarr (Newznab, API path <code>/api</code>, the indexer's own API key; the containers

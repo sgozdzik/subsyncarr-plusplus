@@ -667,6 +667,14 @@ export function isPolish(track: Pick<SubtitleTrack, 'language' | 'name'>): boole
   );
 }
 
+/**
+ * Only Polish sound (dubbing or voice-over) and no other track, so no original sound to switch to.
+ * Polish next to the original is fine.
+ */
+export function polishAudioOnly(audio: string[]): boolean {
+  return audio.length > 0 && audio.every((language) => POLISH_LANG.test(language));
+}
+
 /** A full text track in any language (not just the forced lines): usable as a sync reference. */
 export function isFullTextTrack(track: SubtitleTrack): boolean {
   return track.text && !track.forced && !FORCED_NAME.test(track.name);

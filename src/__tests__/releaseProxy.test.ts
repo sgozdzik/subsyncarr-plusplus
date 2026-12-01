@@ -207,6 +207,36 @@ describe('ReleaseCheckService', () => {
     expect(parseNewznabItems(again.xml).map((i) => i.title)).toEqual(expected);
   });
 
+  it('tags releases with only Polish sound PLAUDIO, but not those that also have the original', async () => {
+    wantedBy({
+      'Show.S01E01.MULTi.1080p.WEB-DL-AAA': { item: 'e1', rank: 3 },
+      'Show.S01E01.1080p.WEB-DL-BBB': { item: 'e1', rank: 3 },
+      'Show.S01E01.PL.1080p.WEB-DL-CCC': { item: 'e1', rank: 3 },
+    });
+    settings.update({ maxPerItem: 3 });
+    jest
+      .spyOn(service, 'probeLink')
+      .mockImplementation(async (link: string) =>
+        link.includes('id=0')
+          ? { ...result('pl'), audio: ['pol', 'eng'] }
+          : link.includes('id=2')
+            ? { ...result('pl'), audio: ['pol', 'pol'] }
+            : { ...result('no-pl'), audio: ['eng'] },
+      );
+    const out = await service.transform(
+      'sonarr',
+      'geek',
+      rss(['Show.S01E01.MULTi.1080p.WEB-DL-AAA', 'Show.S01E01.1080p.WEB-DL-BBB', 'Show.S01E01.PL.1080p.WEB-DL-CCC']),
+    );
+    // Polish sound next to the original is fine; only Polish sound is not.
+    expect(parseNewznabItems(out.xml).map((i) => i.title)).toEqual([
+      'Show.S01E01.MULTi.1080p.WEB-DL.PLSUBS-AAA',
+      'Show.S01E01.1080p.WEB-DL-BBB',
+      'Show.S01E01.PL.1080p.WEB-DL.PLSUBS.PLAUDIO-CCC',
+    ]);
+    expect(out.stats.audio).toBe(1);
+  });
+
   it('answers within the time budget and finishes slow checks in the background', async () => {
     wantedBy({ 'Slow.S01E01-X': { item: 'e', rank: 1 } });
     const config = settings.config();

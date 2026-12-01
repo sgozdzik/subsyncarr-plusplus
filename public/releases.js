@@ -119,7 +119,7 @@
           ) => `<tr><td class="nowrap">${formatDateTime(r.at)}</td><td class="nowrap">${r.arr === 'radarr' ? 'Radarr' : 'Sonarr'} <span class="faint">· ${escapeHtml(r.indexer)}</span></td>
           <td>${escapeHtml(r.type)}</td><td>${r.stats.items}</td><td>${r.stats.wanted}</td>
           <td>${r.stats.probed}${r.stats.pending ? ` (+${r.stats.pending} running)` : ''}</td><td>${r.stats.cached}</td>
-          <td>${r.stats.tagged ? `<span class="chip ok">${r.stats.tagged}</span>` : '0'}${r.stats.srt ? ` <span class="chip info">${r.stats.srt} PLSRT</span>` : ''}${r.stats.txt ? ` <span class="chip">${r.stats.txt} TXTSUBS</span>` : ''}</td><td>${formatDuration(r.ms)}</td></tr>`,
+          <td>${r.stats.tagged ? `<span class="chip ok">${r.stats.tagged}</span>` : '0'}${r.stats.srt ? ` <span class="chip info">${r.stats.srt} PLSRT</span>` : ''}${r.stats.txt ? ` <span class="chip">${r.stats.txt} TXTSUBS</span>` : ''}${r.stats.audio ? ` <span class="chip warn">${r.stats.audio} PLAUDIO</span>` : ''}</td><td>${formatDuration(r.ms)}</td></tr>`,
         )
         .join('') || '<tr><td colspan="9" class="muted">No searches since the last restart.</td></tr>';
     $('lookupRows').innerHTML =

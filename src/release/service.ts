@@ -1,6 +1,6 @@
 import { ReleaseProbeRow, SubsyncarrPlusDatabase } from '../database';
 import { ArrClient, ArrKind, Relevance } from './arr';
-import { SubtitleTrack, isFullTextTrack } from './containers';
+import { SubtitleTrack, isFullTextTrack, polishAudioOnly } from './containers';
 import { getScanConfig } from '../config';
 import { GroupStats, groupStats, plLikelihood } from './likelihood';
 import { matchReleases } from './srtMatch';
@@ -34,6 +34,8 @@ interface RequestStats {
   srt?: number;
   /** Releases tagged TXTSUBS (text subtitles in another language). */
   txt?: number;
+  /** Releases tagged PLAUDIO (only Polish sound, no original track). */
+  audio?: number;
   items: number;
   wanted: number;
   probed: number;
@@ -416,6 +418,8 @@ export class ReleaseCheckService {
     const verdicts = new Map<number, Verdict>();
     // Releases with a full text subtitle track (any language): synced against it, without Whisper.
     const textSubs = new Set<number>();
+    // Releases with only Polish sound (dubbing, voice-over, no original track): scored down.
+    const polishAudio = new Set<number>();
     const deadline = Date.now() + config.budgetSeconds * 1000;
     const client = this.arr(arr);
 
@@ -428,6 +432,9 @@ export class ReleaseCheckService {
         verdicts.set(index, known.verdict as Verdict);
         if (known.tracks.some(isFullTextTrack)) {
           textSubs.add(index);
+        }
+        if (polishAudioOnly(known.audio)) {
+          polishAudio.add(index);
         }
         stats.cached++;
         knownIndexes.push(index);
@@ -519,6 +526,9 @@ export class ReleaseCheckService {
               if (probe.tracks.some(isFullTextTrack)) {
                 textSubs.add(index);
               }
+              if (polishAudioOnly(probe.audio)) {
+                polishAudio.add(index);
+              }
             }
             stats.probed++;
           }),
@@ -591,6 +601,8 @@ export class ReleaseCheckService {
         stats.txt!++;
       }
     });
+    stats.audio = polishAudio.size;
+    polishAudio.forEach((index) => tokens.set(index, [...(tokens.get(index) || []), TOKENS.audio]));
     return { xml: distinctGuids(rewriteTitles(xml, items, tokens)), stats };
   }
 
