@@ -2,6 +2,7 @@ import { basename } from 'path';
 import { getScanConfig } from '../config';
 import { SubsyncarrPlusDatabase } from '../database';
 import { ArrClient, ArrKind } from './arr';
+import { foreignMarket } from './likelihood';
 import { mapToLocal } from './webhook';
 
 /**
@@ -221,13 +222,17 @@ export function toRelease(r: ReleaseResource): ArrRelease {
   };
 }
 
-/** Best first: full Polish text inside, then PLSRT, then pictures, then the app's own score. */
+/**
+ * Best first: full Polish text inside, then PLSRT, then pictures; releases for another language
+ * market (GERMAN.DL, ...: German audio by default) after the others; then the app's own score.
+ */
 export function rankReleases(list: ArrRelease[]): ArrRelease[] {
   const tagRank = { PLSUBS: 3, PLSRT: 2, PLPGS: 1 } as const;
   return [...list].sort(
     (a, b) =>
       (b.pl ? tagRank[b.pl] : 0) - (a.pl ? tagRank[a.pl] : 0) ||
       Number(b.replaceable) - Number(a.replaceable) ||
+      Number(foreignMarket(a.title)) - Number(foreignMarket(b.title)) ||
       b.score - a.score ||
       b.size - a.size,
   );

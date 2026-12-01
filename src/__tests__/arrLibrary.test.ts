@@ -31,6 +31,14 @@ describe('releases with Polish subtitles', () => {
     expect(pickReplacement(list.slice(0, 3))).toBeNull();
   });
 
+  it('prefers the original-language release when scores tie', () => {
+    const list = [
+      release('Show.S04E09.GERMAN.DL.1080p.WEB.h264.PLSUBS-SAUERKRAUT', { customFormatScore: 52, size: 4.3e9 }),
+      release('Show.S04E09.1080p.ATVP.WEB-DL.DDP5.1.H.264.PLSUBS-NTb', { customFormatScore: 52, size: 3.9e9 }),
+    ];
+    expect(pickReplacement(list)?.title).toBe('Show.S04E09.1080p.ATVP.WEB-DL.DDP5.1.H.264.PLSUBS-NTb');
+  });
+
   it('knows which services usually carry Polish subtitles', () => {
     expect(plService('Apple TV+')).toBe('Apple TV+');
     expect(plService('HBO Max')).toBe('Max');

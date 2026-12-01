@@ -19,6 +19,11 @@ const FOREIGN = WORD(
   'german|french|truefrench|vff|vfq|italian|ita|spanish|castellano|latino|nordic|swedish|danish|norwegian|finnish|dutch|flemish|russian|rus|ukrainian|turkish|czech|hungarian|hebrew|arabic|hindi|korean|japanese|chinese|portuguese|brazilian',
 );
 
+/** A release for another language market (GERMAN.DL, FRENCH, ...): its default audio is not the original. */
+export function foreignMarket(title: string): boolean {
+  return FOREIGN.test(title);
+}
+
 export function releaseGroup(title: string): string | null {
   const m = /-([^-.\s[\]()]{1,30})$/.exec(title.trim());
   if (!m || /^(dl|rip|hd|uhd|sd)$/i.test(m[1])) {
